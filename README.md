@@ -1,6 +1,6 @@
 # NovaPryx
 
-NovaPryx is an AI operations platform designed to make business actions explainable, reviewable and traceable. The current release covers sign-in, workspace creation, team roles, invitation links and database-enforced tenant isolation.
+NovaPryx is an AI operations platform designed to make business actions explainable, reviewable and traceable. It supports sign-in, workspace and team access, and streaming provider checks with workspace-scoped traces.
 
 [Product specification](SPEC.md) · [Architecture and phase plan](docs/PHASE_0.md) · [Threat model](docs/THREAT_MODEL.md) · [Progress](PROGRESS.md)
 
@@ -24,6 +24,14 @@ NovaPryx is an AI operations platform designed to make business actions explaina
 Open the app through the configured `localhost` URL so the request origin matches. `docker compose logs postgres migrate api web` shows startup errors. Changing database role passwords in `.env` after initial startup requires rotating the database passwords too. `docker compose down` stops the services and keeps the database volume.
 
 Local Compose explicitly opts into HTTP cookies. Use an HTTPS browser origin with `NOVAPRYX_LOCAL_HTTP` unset on a hosted installation so cookies carry Secure and HttpOnly flags and the `__Host-` prefix. The API gets the runtime database credentials. Alembic uses a separate schema owner.
+
+## Configure model providers
+
+For Docker Desktop, add `NOVAPRYX_OLLAMA_ORIGIN=http://host.docker.internal:11434` to `.env` and run `docker compose up -d --build --wait`. Run Ollama on the host with a model installed. The API also accepts `http://127.0.0.1:11434` when it runs directly on the host. Use the workspace **Providers** screen to enable Ollama, test the connection, discover models and run a streamed prompt. A cloud backend needs separately approved network access to a model service.
+
+For OpenAI, generate a deployment key by running `uv run --locked python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` from `backend`. Keep it in `.env` as `NOVAPRYX_CREDENTIAL_KEY`. Restart the API and enter the API key through **Providers** as a workspace Admin. Hosted token prices can be entered there to enable estimated cost. The trace only contains model and configuration identifiers, usage, timing and outcome.
+
+When both providers have passed discovery, a stream test can explicitly select a fallback model. Fallback sends the prompt to the selected provider only after an unavailable or timed-out primary attempt that emitted no text.
 
 ## Development checks
 
@@ -51,4 +59,6 @@ npm run typecheck
 npm run build
 ```
 
-In Phase 1, the browser uses a fixed same-origin Next.js rewrite to reach FastAPI. FastAPI authenticates the session, checks the actor’s membership and role, and then sets the workspace ID for the PostgreSQL transaction. PostgreSQL policies enforce that scope on workspaces, memberships and invitations. See [the identity router](backend/novapryx/main.py) and [the initial migration](backend/migrations/versions/0001_identity.py) for the request path.
+The browser uses a fixed same-origin Next.js rewrite to reach FastAPI. FastAPI authenticates the session, checks the actor’s membership and role, and then sets the workspace ID for the PostgreSQL transaction. PostgreSQL policies enforce that scope. See [the access dependencies](backend/novapryx/access.py), [the identity router](backend/novapryx/main.py) and [the provider router](backend/novapryx/providers/routes.py) for the request paths.
+
+To exercise Ollama outside the mocked adapter tests, set `NOVAPRYX_OLLAMA_ORIGIN=http://127.0.0.1:11434` and `NOVAPRYX_LIVE_OLLAMA_MODEL` to an installed model, then run `uv run --locked pytest -q -s tests/test_provider_live.py` against a disposable database.

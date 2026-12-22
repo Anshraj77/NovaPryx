@@ -2,6 +2,7 @@
 
 import { type FormEvent, useEffect, useState } from "react";
 import { ApiError, api, type Member, type Role, roles, type Session, type Workspace } from "./api-client";
+import { Providers } from "./providers";
 
 type MemberList = { workspaceId: string; rows: Member[]; error?: string; more?: boolean };
 type Invitation = { token: string; expires_at: string };
@@ -52,6 +53,7 @@ export function WorkspaceApp() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [section, setSection] = useState<"team" | "providers">("team");
 
   const workspace = session?.workspaces.find((item) => item.id === selection)
     ?? session?.workspaces[0];
@@ -263,7 +265,12 @@ export function WorkspaceApp() {
         {error && <p className="error" role="alert">{error}</p>}
         {status && <p className="feedback" role="status">{status}</p>}
         {!workspace && <p>Create a workspace to start managing team access.</p>}
-        {workspace && <section className="panel" aria-labelledby="team-heading">
+        {workspace && <nav aria-label="Workspace settings" className="inline">
+          <button type="button" aria-pressed={section === "team"} onClick={() => setSection("team")}>Team</button>
+          <button type="button" aria-pressed={section === "providers"} onClick={() => setSection("providers")}>Providers</button>
+        </nav>}
+        {workspace && section === "providers" && <Providers key={workspace.id} workspace={workspace} csrf={session.csrf_token} />}
+        {workspace && section === "team" && <section className="panel" aria-labelledby="team-heading">
           <h2 id="team-heading">Team</h2>
           {!currentMembers && <p role="status">Loading team…</p>}
           {currentMembers?.error && <p role="alert" className="error">{currentMembers.error}</p>}
@@ -282,7 +289,7 @@ export function WorkspaceApp() {
           </ul>}
           {currentMembers?.more && <button type="button" disabled={busy} onClick={loadMore}>Load more</button>}
         </section>}
-        {admin && <section className="panel" aria-labelledby="invite-heading">
+        {admin && section === "team" && <section className="panel" aria-labelledby="invite-heading">
           <h2 id="invite-heading">Invite a teammate</h2>
           <form className="invite-form" onSubmit={issueInvitation}>
             <label>Work email<input name="email" type="email" required maxLength={254} /></label>

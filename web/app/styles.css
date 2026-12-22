@@ -52,6 +52,15 @@ h1, h2 { font-weight: 650; letter-spacing: -.025em; line-height: 1.15; }
 h1 { font-size: clamp(1.7rem, 4vw, 2.2rem); }
 h2 { font-size: 1.12rem; }
 small, p { color: var(--muted); }
+textarea { width: 100%; min-height: 6rem; resize: vertical; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--background); color: var(--text); padding: .65rem; }
+textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: #ddd7ff; }
+.provider-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem; }
+.provider-actions { flex-wrap: wrap; }
+.provider-models { display: grid; gap: .45rem; overflow-wrap: anywhere; }
+.provider-models small { margin-left: .5rem; }
+.provider-result { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius); }
 .brand { display: flex; align-items: center; gap: .66rem; font-weight: 730; font-size: 1.14rem; }
 .brand-mark {
   display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .55rem;

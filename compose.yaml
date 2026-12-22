@@ -35,6 +35,8 @@ services:
       NOVAPRYX_API_PASSWORD: ${NOVAPRYX_API_PASSWORD:?Set NOVAPRYX_API_PASSWORD in .env}
       NOVAPRYX_ORIGIN: http://localhost:${NOVAPRYX_WEB_PORT:-3000}
       NOVAPRYX_LOCAL_HTTP: "1"
+      NOVAPRYX_OLLAMA_ORIGIN: ${NOVAPRYX_OLLAMA_ORIGIN:-}
+      NOVAPRYX_CREDENTIAL_KEY: ${NOVAPRYX_CREDENTIAL_KEY:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

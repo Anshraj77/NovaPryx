@@ -25,3 +25,12 @@ Phase 0 established the architecture and the user approved moving to Phase 1. [P
 | Tenant access | Unscoped authenticated transactions can list the actor’s own memberships. API authorization selects a tenant and sets transaction-local scope. Migration ownership stays separate from runtime grants. | Global workspace reads under a service owner, application-only filters | Database enforcement catches a missing workspace filter and pooled connections forget the previous scope. |
 | Team writes | Admin-only membership changes serialize on the workspace row and protect the last Admin. | Checking the Admin count outside the write transaction | Concurrent demotions or removals cannot both pass based on stale counts. |
 | Login throttling | Store attempt counters by identity and connection peer in PostgreSQL. The local reverse proxy shares its peer budget. | Introduce Redis before workflows require it, trust forwarded headers by default | Counters survive restarts and synchronize between API processes. The deployment phase can configure trusted ingress before using client IP headers. |
+
+## Phase 2
+
+| Decision | Choice | Alternatives considered | Reason |
+| --- | --- | --- | --- |
+| Network destinations | Fixed OpenAI API origin and a deployment-allowlisted Ollama origin. Both transports reject redirects and environment proxies. | Allow arbitrary model URLs in settings | Workspace input cannot direct server requests to a new host. |
+| Provider operations | Native Ollama API and OpenAI Chat Completions, with normalized results and embeddings. Structured results receive server-side Pydantic validation. | Require a shared provider-specific format | Preserve native streaming semantics while giving workflow code a stable interface. |
+| Credential lifecycle | Keep one encrypted current credential per workspace and provider. Publish an immutable configuration revision for each change and reference it from traces. | Store secrets on every immutable version | Rotation and disconnect remove the older ciphertext from the current table. Traces refer to configuration metadata. |
+| Streaming and fallback | Send bounded SSE test responses. Reserve attempts and persist metadata. Fallback requires an explicit secondary model and runs before any text has been emitted. | Automatically restart streams on another provider | Avoid mixing outputs or transferring data to a provider the operator did not select. |

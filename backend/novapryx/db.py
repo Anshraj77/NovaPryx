@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from os import environ
 from typing import Literal, Self
 from urllib.parse import urlsplit
@@ -26,6 +26,8 @@ def database_url(role: Literal["api", "migrator"]) -> URL:
 class Settings:
     origin: str
     secure_cookies: bool = True
+    ollama_origin: str | None = None
+    credential_key: str | None = field(default=None, repr=False)
 
     @classmethod
     def load(cls) -> Self:
@@ -38,7 +40,15 @@ class Settings:
             raise ValueError("Local HTTP cookies require a loopback browser origin")
         if not insecure and url.scheme != "https":
             raise ValueError("Secure deployments require an HTTPS origin")
-        return cls(origin=origin, secure_cookies=not insecure)
+        ollama = environ.get("NOVAPRYX_OLLAMA_ORIGIN") or None
+        if ollama and ollama not in {"http://127.0.0.1:11434", "http://host.docker.internal:11434"}:
+            raise ValueError("NOVAPRYX_OLLAMA_ORIGIN must be an approved local endpoint")
+        return cls(
+            origin=origin,
+            secure_cookies=not insecure,
+            ollama_origin=ollama,
+            credential_key=environ.get("NOVAPRYX_CREDENTIAL_KEY") or None,
+        )
 
 
 def api_engine() -> Engine:

@@ -58,6 +58,21 @@ Phase 0 is documentation-only. Application lint, type checks, migrations, tests 
 | Local Compose build, migration, health checks and web-to-API routing | **Verified live** |
 | Session cookies, CSRF, throttling, workspace membership, team roles and PostgreSQL isolation | **Verified live** against local PostgreSQL |
 | Interactive Admin bootstrap, team UI and invitation acceptance | **Verified live** with a disposable test database and Chrome |
-| GitHub Actions workflow and hosted HTTPS behavior | **Not verified**. CI is configured locally and this repository has no GitHub remote. |
+| GitHub Actions workflow | **Verified live** on the [Phase 1 baseline](https://github.com/Anshraj77/NovaPryx/actions/runs/51126511687) |
+| Hosted HTTPS behavior | **Not verified** |
 
-Phase 2 adds provider adapters, streamed provider checks and traces. AI, delivery integrations and later platform features remain **Not verified**.
+## Phase 2
+
+**Gate:** A real streamed Ollama response completed, and its trace was read back from PostgreSQL.
+
+- Added Ollama and OpenAI adapters for model discovery, text chat, structured results, tool proposals and embeddings. The provider screen supports connection checks and bounded SSE text tests.
+- Added versioned settings, encrypted write-only OpenAI credentials, explicit fallback and PostgreSQL attempt traces with latency and usage.
+- Created the [private GitHub repository](https://github.com/Anshraj77/NovaPryx) and pushed the Phase 1 foundation before developing Phase 2.
+
+| Feature | Status |
+| --- | --- |
+| Local Ollama model discovery, live connection check, streamed text and persisted attempt trace | **Verified live** with `llama3.2:3b` |
+| Credential encryption and masking, OpenAI structured output, explicit fallback and trace isolation | **Verified with mocks** for the upstream provider, using PostgreSQL for persistence |
+| Hosted OpenAI response, live embedding and tool proposal calls | **Not verified** |
+
+`uv run --locked alembic upgrade head` applied the provider migration, and `uv run --locked alembic check` found no schema drift. `uv run --locked pytest -q -s` passed 14 tests with `NOVAPRYX_LIVE_OLLAMA_MODEL=llama3.2:3b`. That live request recorded 32 input tokens, 2 output tokens and 53,297 ms end-to-end latency. It was one request on the local machine. Ollama cost was unavailable.
