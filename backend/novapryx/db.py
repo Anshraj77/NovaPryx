@@ -1,0 +1,66 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from os import environ
+from typing import Literal, Self
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from sqlalchemy import URL, create_engine, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+
+def database_url(role: Literal["api", "migrator"]) -> URL:
+    return URL.create(
+        "postgresql+psycopg",
+        username=f"novapryx_{role}",
+        password=environ[f"NOVAPRYX_{role.upper()}_PASSWORD"],
+        host=environ.get("NOVAPRYX_DB_HOST", "127.0.0.1"),
+        port=int(environ.get("NOVAPRYX_DB_PORT", "55432")),
+        database=environ.get("NOVAPRYX_DB_NAME", "novapryx"),
+    )
+
+
+@dataclass(frozen=True)
+class Settings:
+    origin: str
+    secure_cookies: bool = True
+
+    @classmethod
+    def load(cls) -> Self:
+        origin = environ.get("NOVAPRYX_ORIGIN", "https://localhost:3000")
+        insecure = environ.get("NOVAPRYX_LOCAL_HTTP") == "1"
+        url = urlsplit(origin)
+        if not url.hostname or url.username or url.path or url.query or url.fragment:
+            raise ValueError("NOVAPRYX_ORIGIN must be a browser origin")
+        if insecure and (url.scheme != "http" or url.hostname not in {"localhost", "127.0.0.1"}):
+            raise ValueError("Local HTTP cookies require a loopback browser origin")
+        if not insecure and url.scheme != "https":
+            raise ValueError("Secure deployments require an HTTPS origin")
+        return cls(origin=origin, secure_cookies=not insecure)
+
+
+def api_engine() -> Engine:
+    return create_engine(database_url("api"), pool_pre_ping=True, hide_parameters=True)
+
+
+@contextmanager
+def transaction(engine: Engine) -> Iterator[Session]:
+    with Session(engine, expire_on_commit=False) as db, db.begin():
+        yield db
+
+
+def set_identity(db: Session, user_id: UUID) -> None:
+    db.execute(text("SELECT set_config('novapryx.user_id', :value, true)"), {"value": str(user_id)})
+
+
+def set_workspace(db: Session, workspace_id: UUID | None) -> None:
+    db.execute(
+        text("SELECT set_config('novapryx.workspace_id', :value, true)"),
+        {"value": str(workspace_id) if workspace_id is not None else ""},
+    )
+
+
+def set_invitation(db: Session, digest: str) -> None:
+    db.execute(text("SELECT set_config('novapryx.invitation', :value, true)"), {"value": digest})
