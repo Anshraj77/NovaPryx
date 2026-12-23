@@ -33,6 +33,12 @@ For OpenAI, generate a deployment key by running `uv run --locked python -c "fro
 
 When both providers have passed discovery, a stream test can explicitly select a fallback model. Fallback sends the prompt to the selected provider only after an unavailable or timed-out primary attempt that emitted no text.
 
+## Run an approval workflow
+
+In **Workflows**, an Admin, Manager or Operator can submit a workspace note. A different Manager or Admin reviews the exact text and approves or rejects it. Approved text is published to the run’s audit timeline. The execution list and details refresh as the worker progresses.
+
+Compose starts Redis, a Celery worker and Celery Beat. The worker reads the immutable workflow version and runs LangGraph. Checkpoints save the pause, and PostgreSQL keeps work scheduled until a worker can process it. A stopped worker can resume the same run on startup. Check worker state with `docker compose logs worker beat`.
+
 ## Development checks
 
 The backend uses Python 3.12 and uv. The frontend uses Node 22 and npm. Start PostgreSQL from Compose first. Set `NOVAPRYX_API_PASSWORD` and `NOVAPRYX_MIGRATOR_PASSWORD` in the shell from the matching `.env` values. The default host database port is `55432`.

@@ -76,3 +76,18 @@ Phase 0 is documentation-only. Application lint, type checks, migrations, tests 
 | Hosted OpenAI response, live embedding and tool proposal calls | **Not verified** |
 
 `uv run --locked alembic upgrade head` applied the provider migration, and `uv run --locked alembic check` found no schema drift. `uv run --locked pytest -q -s` passed 14 tests with `NOVAPRYX_LIVE_OLLAMA_MODEL=llama3.2:3b`. That live request recorded 32 input tokens, 2 output tokens and 53,297 ms end-to-end latency. It was one request on the local machine. Ollama cost was unavailable.
+
+Ruff, mypy, `uv build`, and frontend lint, type checks and production build passed. The provider commit is [5edbfb8](https://github.com/Anshraj77/NovaPryx/commit/5edbfb8), and [GitHub Actions passed](https://github.com/Anshraj77/NovaPryx/actions/runs/51142252772).
+
+## Phase 3
+
+**Gate passed.** A live workflow resumed after its Celery worker restarted and published exactly one audit note.
+
+- Added an immutable JSON workflow, a PostgreSQL-backed LangGraph checkpointer, Celery and Redis, approval review in the run detail, and an outbox for publishing an approved note to the audit timeline.
+- The Admin or Manager reviewing the request must differ from the author. Each decision binds to the exact note shown. The database commits note publication and the outbox result together.
+- `uv run --locked alembic upgrade head` applied the workflow migration, and `uv run --locked alembic check` found no schema drift.
+- `uv run --locked pytest -q` passed 15 tests. The two opt-in checks for live Ollama and the Compose worker restart were skipped in that run. The suite verified checkpoint isolation, self-approval denial, a mismatched snapshot digest, rejection, and exactly one publication after replay.
+- `uv run --locked pytest -q -s --tb=line tests/test_workflow_restart.py` passed in the isolated Compose project. The test stopped the worker while the run awaited approval, recorded approval while the worker was offline, and verified that the restarted worker completed the same run with one publication. **Verified live.**
+- Backend lint, formatting, mypy and `uv build` passed. Frontend lint, type checks and production build passed.
+
+The built-in note workflow uses an internal transaction. Slack and SMTP delivery, external timeout reconciliation and the lead flow are **Not verified** and belong to Phase 4.

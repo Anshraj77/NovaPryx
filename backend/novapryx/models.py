@@ -3,8 +3,19 @@ from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, ForeignKeyConstraint, Numeric, String, Uuid
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
 from sqlalchemy import Enum as SqlEnum
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -118,3 +129,111 @@ class ProviderAttempt(Base):
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
     estimated_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(16, 9))
+
+
+class WorkflowVersion(Base):
+    __tablename__ = "workflow_versions"
+
+    name: Mapped[str] = mapped_column(String(60), primary_key=True)
+    version: Mapped[int] = mapped_column(primary_key=True)
+    definition: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
+class WorkflowRun(Base):
+    __tablename__ = "workflow_runs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("workflow", "version"), ("workflow_versions.name", "workflow_versions.version")
+        ),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    workflow: Mapped[str] = mapped_column(String(60))
+    version: Mapped[int]
+    created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkflowJob(Base):
+    __tablename__ = "workflow_jobs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("workspace_id", "run_id"), ("workflow_runs.workspace_id", "workflow_runs.id")
+        ),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    ready_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    failures: Mapped[int]
+
+
+class WorkflowApproval(Base):
+    __tablename__ = "workflow_approvals"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("workspace_id", "run_id"), ("workflow_runs.workspace_id", "workflow_runs.id")
+        ),
+        UniqueConstraint("workspace_id", "run_id", "node_key"),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    node_key: Mapped[str] = mapped_column(String(64))
+    snapshot: Mapped[dict[str, object]] = mapped_column(JSONB)
+    digest: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))
+    decided_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkflowOutbox(Base):
+    __tablename__ = "workflow_outbox"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("workspace_id", "run_id"), ("workflow_runs.workspace_id", "workflow_runs.id")
+        ),
+        ForeignKeyConstraint(
+            ("workspace_id", "approval_id"),
+            ("workflow_approvals.workspace_id", "workflow_approvals.id"),
+        ),
+        UniqueConstraint("workspace_id", "run_id", "action_key"),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    approval_id: Mapped[UUID] = mapped_column(Uuid)
+    action_key: Mapped[str] = mapped_column(String(64))
+    snapshot: Mapped[dict[str, object]] = mapped_column(JSONB)
+    digest: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(20))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkflowAuditEvent(Base):
+    __tablename__ = "workflow_audit_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("workspace_id", "run_id"), ("workflow_runs.workspace_id", "workflow_runs.id")
+        ),
+        ForeignKeyConstraint(
+            ("workspace_id", "outbox_id"), ("workflow_outbox.workspace_id", "workflow_outbox.id")
+        ),
+        UniqueConstraint("workspace_id", "outbox_id"),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    outbox_id: Mapped[UUID | None] = mapped_column(Uuid)
+    actor_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    event: Mapped[str] = mapped_column(String(48))
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

@@ -17,7 +17,15 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+  redis:
+    image: redis:7.4.8-bookworm
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
   migrate:
+    image: novapryx-backend:local
     build: ./backend
     command: ["alembic", "upgrade", "head"]
     environment:
@@ -28,7 +36,8 @@ services:
       postgres:
         condition: service_healthy
   api:
-    build: ./backend
+    image: novapryx-backend:local
+    pull_policy: never
     environment:
       NOVAPRYX_DB_HOST: postgres
       NOVAPRYX_DB_PORT: "5432"
@@ -60,5 +69,30 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+  worker:
+    image: novapryx-backend:local
+    pull_policy: never
+    command: ["celery", "-A", "novapryx.workflows.worker:celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    environment:
+      NOVAPRYX_DB_HOST: postgres
+      NOVAPRYX_DB_PORT: "5432"
+      NOVAPRYX_API_PASSWORD: ${NOVAPRYX_API_PASSWORD:?Set NOVAPRYX_API_PASSWORD in .env}
+      NOVAPRYX_BROKER: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+  beat:
+    image: novapryx-backend:local
+    pull_policy: never
+    command: ["celery", "-A", "novapryx.workflows.worker:celery_app", "beat", "--loglevel=INFO", "--schedule=/tmp/novapryx-beat"]
+    environment:
+      NOVAPRYX_BROKER: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+      worker:
+        condition: service_started
 volumes:
   postgres-data:

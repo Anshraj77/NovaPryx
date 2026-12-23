@@ -3,6 +3,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { ApiError, api, type Member, type Role, roles, type Session, type Workspace } from "./api-client";
 import { Providers } from "./providers";
+import { Workflows } from "./workflows";
 
 type MemberList = { workspaceId: string; rows: Member[]; error?: string; more?: boolean };
 type Invitation = { token: string; expires_at: string };
@@ -53,7 +54,7 @@ export function WorkspaceApp() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [section, setSection] = useState<"team" | "providers">("team");
+  const [section, setSection] = useState<"team" | "providers" | "workflows">("team");
 
   const workspace = session?.workspaces.find((item) => item.id === selection)
     ?? session?.workspaces[0];
@@ -268,8 +269,10 @@ export function WorkspaceApp() {
         {workspace && <nav aria-label="Workspace settings" className="inline">
           <button type="button" aria-pressed={section === "team"} onClick={() => setSection("team")}>Team</button>
           <button type="button" aria-pressed={section === "providers"} onClick={() => setSection("providers")}>Providers</button>
+          <button type="button" aria-pressed={section === "workflows"} onClick={() => setSection("workflows")}>Workflows</button>
         </nav>}
         {workspace && section === "providers" && <Providers key={workspace.id} workspace={workspace} csrf={session.csrf_token} />}
+        {workspace && section === "workflows" && <Workflows key={workspace.id} workspace={workspace} csrf={session.csrf_token} actor={session.id} />}
         {workspace && section === "team" && <section className="panel" aria-labelledby="team-heading">
           <h2 id="team-heading">Team</h2>
           {!currentMembers && <p role="status">Loading team…</p>}

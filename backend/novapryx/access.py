@@ -92,7 +92,7 @@ def workspace_scope(
     write: bool = False,
     *,
     admin: bool = False,
-) -> None:
+) -> Role:
     role_query = select(Membership.role).where(
         Membership.workspace_id == workspace_id, Membership.user_id == actor_id
     )
@@ -106,3 +106,4 @@ def workspace_scope(
         lock_workspace(db, workspace_id)
         if db.scalar(role_query) != Role.ADMIN:
             raise HTTPException(403, "An Admin role is required.")
+    return role

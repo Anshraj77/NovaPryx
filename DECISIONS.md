@@ -34,3 +34,12 @@ Phase 0 established the architecture and the user approved moving to Phase 1. [P
 | Provider operations | Native Ollama API and OpenAI Chat Completions, with normalized results and embeddings. Structured results receive server-side Pydantic validation. | Require a shared provider-specific format | Preserve native streaming semantics while giving workflow code a stable interface. |
 | Credential lifecycle | Keep one encrypted current credential per workspace and provider. Publish an immutable configuration revision for each change and reference it from traces. | Store secrets on every immutable version | Rotation and disconnect remove the older ciphertext from the current table. Traces refer to configuration metadata. |
 | Streaming and fallback | Send bounded SSE test responses. Reserve attempts and persist metadata. Fallback requires an explicit secondary model and runs before any text has been emitted. | Automatically restart streams on another provider | Avoid mixing outputs or transferring data to a provider the operator did not select. |
+
+## Phase 3
+
+| Decision | Choice | Alternatives considered | Reason |
+| --- | --- | --- | --- |
+| Workflow persistence | Compile immutable JSON into LangGraph and use PostgreSQL checkpoints. The saver sets tenant context for each cursor transaction under RLS. | Serialize checkpoints into the broker, hold workers open while waiting | Review can outlive a process, and checkpoint reads and writes stay scoped to the workspace. |
+| Worker recovery | Celery Beat schedules bounded wakeups for durable PostgreSQL job rows. The scheduler function returns routing IDs. A per-run database lock serializes graph execution. | Use Celery messages as the only record of work | Missed and duplicated wakeups can be recovered from the durable job record. |
+| First approved action | Publish a workspace note to the run audit timeline. Approval records the exact payload digest and must come from a different Manager or Admin. | Start the engine with external sends | The first action exercises real approval, recovery and idempotency without needing delivery credentials. |
+| Outbox handoff | Enqueue the approved snapshot once per run and action key. Commit the audit publication and successful action in the same transaction. | Call an adapter directly from the approval node | A graph replay cannot duplicate the note. External acceptance and uncertain delivery handling are part of the lead integration phase. |

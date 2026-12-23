@@ -60,6 +60,7 @@ from novapryx.schemas import (
     UpdateRole,
     WorkspaceAccess,
 )
+from novapryx.workflows.routes import router as workflow_router
 
 
 def session_view(db: Session, user: User, token: str) -> SessionView:
@@ -268,6 +269,7 @@ def build_app(engine: Engine | None = None, settings: Settings | None = None) ->
         db.delete(member)
 
     app.include_router(provider_router)
+    app.include_router(workflow_router)
     return app
 
 
