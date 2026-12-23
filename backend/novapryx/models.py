@@ -237,3 +237,27 @@ class WorkflowAuditEvent(Base):
     event: Mapped[str] = mapped_column(String(48))
     note: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Lead(Base):
+    __tablename__ = "leads"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("workspace_id", "run_id"), ("workflow_runs.workspace_id", "workflow_runs.id")
+        ),
+        UniqueConstraint("workspace_id", "email"),
+        UniqueConstraint("workspace_id", "run_id"),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    email: Mapped[str] = mapped_column(String(254))
+    name: Mapped[str] = mapped_column(String(120))
+    company: Mapped[str] = mapped_column(String(120))
+    source: Mapped[str] = mapped_column(String(20))
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    consent: Mapped[bool]
+    evidence: Mapped[dict[str, object]] = mapped_column(JSONB)
+    score: Mapped[int | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

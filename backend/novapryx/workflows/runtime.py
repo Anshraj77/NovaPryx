@@ -1,8 +1,10 @@
+import asyncio
 import json
 from collections.abc import Generator, Hashable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from os import environ
 from typing import Literal, TypedDict
 from uuid import UUID
 
@@ -28,9 +30,17 @@ from novapryx.models import (
     WorkflowRun,
     WorkflowVersion,
 )
+from novapryx.workflows.lead_actions import (
+    email_snapshot,
+    extract,
+    find_lead,
+    score_lead,
+    slack,
+    smtp,
+)
 
 Disposition = Literal["approved", "rejected"]
-Action = Literal["prepare_note", "review", "enqueue_note"]
+Action = Literal["prepare_note", "prepare_lead", "review", "enqueue_note", "enqueue_lead"]
 
 
 class WorkflowDefinition(BaseModel):
@@ -150,10 +160,21 @@ def compile_workflow(
     workspace_id = run.workspace_id
 
     def prepare(_state: RunState) -> RunState:
-        snapshot: dict[str, object] = {"action": "publish_workspace_note", "note": run.note}
         with scoped(engine, workspace_id) as db:
             existing = load_approval(db, workspace_id, run.id)
             if existing is None:
+                snapshot: dict[str, object] = {"action": "publish_workspace_note", "note": run.note}
+                if run.workflow == "lead-qualification":
+                    lead = find_lead(db, run)
+                    lead.score = score_lead(lead)
+                    quotes = asyncio.run(extract(db, lead))
+                    audit(
+                        db,
+                        run,
+                        "lead_qualified",
+                        note=f"Score {lead.score}/100. " + " · ".join(quotes),
+                    )
+                    snapshot = email_snapshot(lead)
                 existing = WorkflowApproval(
                     workspace_id=workspace_id,
                     run_id=run.id,
@@ -164,6 +185,12 @@ def compile_workflow(
                 )
                 db.add(existing)
                 db.flush()
+                if run.workflow == "lead-qualification":
+                    notification: dict[str, object] = {
+                        "channel": environ.get("NOVAPRYX_SLACK_CHANNEL", ""),
+                        "text": f"Lead review ready. Open NovaPryx and locate run {run.id}.",
+                    }
+                    queue_action(db, run, existing, "slack", notification)
             return {"approval_id": str(existing.id)}
 
     def review(state: RunState) -> RunState:
@@ -180,35 +207,22 @@ def compile_workflow(
                 or review_row.run_id != run.id
                 or review_row.status != "approved"
                 or snapshot_digest(review_row.snapshot) != review_row.digest
-                or review_row.snapshot != {"action": "publish_workspace_note", "note": run.note}
             ):
                 raise ValueError("The saved approval does not match the action.")
-            db.execute(
-                insert(WorkflowOutbox)
-                .values(
-                    workspace_id=workspace_id,
-                    run_id=run.id,
-                    approval_id=review_row.id,
-                    action_key="publish-note",
-                    snapshot=review_row.snapshot,
-                    digest=review_row.digest,
-                    status="pending",
-                    created_at=datetime.now(UTC),
-                )
-                .on_conflict_do_nothing(
-                    index_elements=[
-                        WorkflowOutbox.workspace_id,
-                        WorkflowOutbox.run_id,
-                        WorkflowOutbox.action_key,
-                    ]
-                )
-            )
+            key = "email" if run.workflow == "lead-qualification" else "publish-note"
+            queue_action(db, run, review_row, key, review_row.snapshot)
         return {}
 
     def disposition(state: RunState) -> Disposition:
         return state["decision"]
 
-    implementations = {"prepare_note": prepare, "review": review, "enqueue_note": enqueue}
+    implementations = {
+        "prepare_note": prepare,
+        "prepare_lead": prepare,
+        "review": review,
+        "enqueue_note": enqueue,
+        "enqueue_lead": enqueue,
+    }
     graph = StateGraph(RunState)
     for name, kind in definition.nodes.items():
         graph.add_node(name, RunnableLambda(implementations[kind]))
@@ -221,7 +235,93 @@ def compile_workflow(
     return graph.compile(checkpointer=saver)
 
 
-def reconcile(engine: Engine, workspace_id: UUID, run_id: UUID, interrupted: bool) -> None:
+def queue_action(
+    db: Session,
+    run: WorkflowRun,
+    approval: WorkflowApproval,
+    key: str,
+    snapshot: dict[str, object],
+) -> None:
+    db.execute(
+        insert(WorkflowOutbox)
+        .values(
+            workspace_id=run.workspace_id,
+            run_id=run.id,
+            approval_id=approval.id,
+            action_key=key,
+            snapshot=snapshot,
+            digest=snapshot_digest(snapshot),
+            status="pending",
+            created_at=datetime.now(UTC),
+        )
+        .on_conflict_do_nothing(
+            index_elements=[
+                WorkflowOutbox.workspace_id,
+                WorkflowOutbox.run_id,
+                WorkflowOutbox.action_key,
+            ]
+        )
+    )
+
+
+def deliver(engine: Engine, run: WorkflowRun, key: str) -> str:
+    with scoped(engine, run.workspace_id) as db:
+        action = db.scalar(
+            select(WorkflowOutbox)
+            .where(
+                WorkflowOutbox.workspace_id == run.workspace_id,
+                WorkflowOutbox.run_id == run.id,
+                WorkflowOutbox.action_key == key,
+            )
+            .with_for_update()
+        )
+        if action is None:
+            raise RuntimeError("No queued delivery.")
+        if action.status == "dispatching":
+            action.status = "needs_review"
+            action.finished_at = datetime.now(UTC)
+            audit(db, run, f"{key}_needs_review", outbox=action.id)
+        if action.status != "pending":
+            return action.status
+        if str(run.workspace_id) != environ.get("NOVAPRYX_DELIVERY_WORKSPACE"):
+            action.status = "blocked"
+            action.finished_at = datetime.now(UTC)
+            audit(db, run, f"{key}_blocked", outbox=action.id)
+            return action.status
+        if key == "email":
+            lead = find_lead(db, run, lock=True)
+            approval = db.get(WorkflowApproval, (run.workspace_id, action.approval_id))
+            if not (
+                lead.consent
+                and approval
+                and approval.status == "approved"
+                and approval.digest == action.digest == snapshot_digest(action.snapshot)
+                and action.snapshot["recipient"] == lead.email
+            ):
+                action.status = "blocked"
+                action.finished_at = datetime.now(UTC)
+                audit(db, run, "email_blocked", outbox=action.id)
+                return action.status
+        action.status = "dispatching"
+        action_id, snapshot = action.id, action.snapshot
+    result = smtp(snapshot) if key == "email" else slack(snapshot)
+    with scoped(engine, run.workspace_id) as db:
+        action = db.get(WorkflowOutbox, (run.workspace_id, action_id))
+        if action is None:
+            raise RuntimeError("Delivery record disappeared.")
+        action.status = result
+        action.finished_at = datetime.now(UTC)
+        audit(db, run, f"{key}_{result}", outbox=action.id)
+    return result
+
+
+def reconcile(
+    engine: Engine,
+    workspace_id: UUID,
+    run_id: UUID,
+    interrupted: bool,
+    lead_outcome: str | None = None,
+) -> None:
     with scoped(engine, workspace_id) as db:
         run = locked_run(db, workspace_id, run_id)
         if run is None:
@@ -235,6 +335,9 @@ def reconcile(engine: Engine, workspace_id: UUID, run_id: UUID, interrupted: boo
             audit(db, run, "approval_requested")
         elif approval.status == "rejected":
             run.status = "rejected"
+            run.finished_at = datetime.now(UTC)
+        elif lead_outcome is not None:
+            run.status = lead_outcome
             run.finished_at = datetime.now(UTC)
         else:
             action = db.scalar(
@@ -321,4 +424,16 @@ def process(engine: Engine, workspace_id: UUID, run_id: UUID) -> None:
             elif not saved.values:
                 graph.invoke({"run_id": str(run_id)}, config, durability="sync")
             paused = bool(graph.get_state(config).interrupts)
-        reconcile(engine, workspace_id, run_id, paused)
+        outcome = None
+        if run.workflow == "lead-qualification":
+            notified = deliver(engine, run, "slack")
+            if not paused and approval and approval.status == "approved":
+                sent = deliver(engine, run, "email")
+                outcome = (
+                    "completed"
+                    if sent == notified == "applied"
+                    else (
+                        "needs_review" if "needs_review" in (sent, notified) else "delivery_issue"
+                    )
+                )
+        reconcile(engine, workspace_id, run_id, paused, outcome)

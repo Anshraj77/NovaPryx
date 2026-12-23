@@ -91,3 +91,17 @@ Ruff, mypy, `uv build`, and frontend lint, type checks and production build pass
 - Backend lint, formatting, mypy and `uv build` passed. Frontend lint, type checks and production build passed.
 
 The built-in note workflow uses an internal transaction. Slack and SMTP delivery, external timeout reconciliation and the lead flow are **Not verified** and belong to Phase 4.
+
+## Phase 4
+
+Implemented the initial lead workflow using the existing versioned graph, checkpoint, approval and outbox engine. Form, bounded CSV import and signed webhook share tenant-scoped deduplication. The Leads screen shows the score and factor breakdown, consent, and the execution link. The execution exposes the exact follow-up preview, provider outcomes, and evidence-based reconciliation. A claimed delivery with an uncertain outcome is held for review.
+
+The first release uses fixed scoring rules, submits or assigns intake to the operator or configured webhook owner, and binds delivery to a deployment-configured workspace. Optional structured extraction records verbatim evidence using an existing workspace provider. Acknowledged SMTP handoff is labeled **Accepted by SMTP**. The next follow-up date defaults to three days after acceptance.
+
+- **Verified live locally** — Browser intake, score, distinct reviewer approval, blocked delivery without credentials, and a narrow viewport on the Compose stack. The real SMTP adapter also completed a TLS handoff to a controlled local server.
+- **Verified with mocks** — Slack outcomes and the complete approval-to-delivery path with PostgreSQL, including opt-out, interrupted delivery, replay without a duplicate attempt, and manual reconciliation.
+- **Not verified** — Live Slack delivery and the optional lead-specific model extraction against a live model. Real Slack delivery needs a configured test workspace channel and bot token.
+
+On a fresh PostgreSQL database, `uv run --locked pytest -q --tb=line` passed 20 tests with two opt-in checks skipped. Alembic found no schema drift. Ruff, mypy, frontend lint and type checks, and both production builds passed.
+
+The full Phase 4 gate remains open. Workspace configuration screens for integrations and assignment, editable draft revisions with renewed approval, and the planned lead board and funnel remain pending.

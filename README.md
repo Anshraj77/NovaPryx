@@ -39,6 +39,16 @@ In **Workflows**, an Admin, Manager or Operator can submit a workspace note. A d
 
 Compose starts Redis, a Celery worker and Celery Beat. The worker reads the immutable workflow version and runs LangGraph. Checkpoints save the pause, and PostgreSQL keeps work scheduled until a worker can process it. A stopped worker can resume the same run on startup. Check worker state with `docker compose logs worker beat`.
 
+## Qualify leads and approve a follow-up
+
+Open **Leads** to queue a lead or paste a CSV with `name,email,company` headers. Optional CSV fields are `consent,budget,timing,fit,specificity,notes`. Import up to 100 rows per request. A workspace keeps the existing record and consent when the same email arrives again. The submitting operator owns the lead. **Open execution** shows the score, exact follow-up preview, and delivery trail.
+
+The first scoring rules use confirmed fit (40), budget (25), timing (20), and specific requirements (15). Optional `NOVAPRYX_LEAD_MODEL` and `NOVAPRYX_LEAD_PROVIDER` settings enable structured extraction of exact quotes from the lead notes through the configured workspace provider. Quotes appear in the audit trail. The submitted evidence determines the score. Accepted email displays a follow-up date three days later while consent remains on record.
+
+The signed intake endpoint is `POST /api/v1/workspaces/{workspace_id}/leads/webhook`. Configure `NOVAPRYX_LEAD_WEBHOOK_WORKSPACE`, `NOVAPRYX_LEAD_WEBHOOK_OWNER` and `NOVAPRYX_LEAD_WEBHOOK_SECRET` for a single workspace. Send a JSON envelope containing the original JSON string `payload`, epoch seconds `timestamp` and lowercase hex `signature`. Sign the UTF-8 string `workspace_id.timestamp.payload` with HMAC-SHA256. Signatures are valid for five minutes.
+
+Set `NOVAPRYX_DELIVERY_WORKSPACE` to the authorized workspace ID and configure its Slack channel ID and bot token, SMTP host, sender and optional credentials using `.env.example`. Restart Compose after changes. SMTP uses TLS on port 465 by default. Missing configuration produces a blocked delivery in the timeline. Follow-up email requires separate human approval and current consent. A reviewer can record the outcome of an uncertain send with provider evidence in **Workflows**. That action records the result in the audit timeline.
+
 ## Development checks
 
 The backend uses Python 3.12 and uv. The frontend uses Node 22 and npm. Start PostgreSQL from Compose first. Set `NOVAPRYX_API_PASSWORD` and `NOVAPRYX_MIGRATOR_PASSWORD` in the shell from the matching `.env` values. The default host database port is `55432`.

@@ -3,12 +3,18 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { api, type Workspace } from "./api-client";
 
-type Run = { id: string; status: string; created_by: string; created_at: string; version: number };
-type Approval = { id: string; status: string; digest: string; snapshot: { note: string } };
+type Run = { id: string; status: string; created_by: string; created_at: string; version: number; workflow: string };
+type Approval = { id: string; status: string; digest: string; snapshot: Record<string, string> };
 type Audit = { id: string; event: string; note: string | null; created_at: string };
 type Detail = { run: Run; approval: Approval | null; events: Audit[] };
 
 const labels: Record<string, string> = {
+  delivery_issue: "Delivery issue", needs_review: "Needs review",
+  lead_received: "Lead received", lead_qualified: "Lead scored",
+  email_applied: "Accepted by SMTP", email_blocked: "Email blocked",
+  email_failed: "Email rejected", email_needs_review: "Email needs review",
+  slack_applied: "Slack accepted", slack_blocked: "Slack not configured",
+  slack_failed: "Slack rejected", slack_needs_review: "Slack needs review",
   queued: "Queued", waiting_approval: "Waiting for approval", rejected: "Rejected",
   completed: "Published", failed: "Failed", pending: "Pending",
   run_queued: "Run queued", approval_requested: "Approval requested",
@@ -18,12 +24,12 @@ const labels: Record<string, string> = {
 
 const reason = (error: unknown) => error instanceof Error ? error.message : "The request failed.";
 
-export function Workflows({ workspace, csrf, actor }: {
-  workspace: Workspace; csrf: string; actor: string;
+export function Workflows({ workspace, csrf, actor, initialRun }: {
+  workspace: Workspace; csrf: string; actor: string; initialRun: string;
 }) {
   const root = `/workspaces/${workspace.id}`;
   const [runs, setRuns] = useState<Run[] | null>(null);
-  const [chosen, setChosen] = useState("");
+  const [chosen, setChosen] = useState(initialRun);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -84,6 +90,24 @@ export function Workflows({ workspace, csrf, actor }: {
     }
   }
 
+  async function reconcile(event: FormEvent<HTMLFormElement>, kind: "email" | "slack") {
+    event.preventDefault();
+    if (!selected) return;
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      await api(`${root}/lead-deliveries/${selected}/${kind}/reconcile`, {
+        method: "POST", csrf, body: { outcome: fields.get("outcome"), evidence: fields.get("evidence") },
+      });
+      setDetail(await api<Detail>(`${root}/workflow-runs/${selected}`));
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <>
     {error && <p className="error" role="alert">{error}</p>}
     {workspace.role !== "Viewer" && <section className="panel">
@@ -99,7 +123,7 @@ export function Workflows({ workspace, csrf, actor }: {
       {runs?.length === 0 && <p>No workflow runs yet.</p>}
       {Boolean(runs?.length) && <ol className="member-list">{runs?.map((run) => <li key={run.id} className="member">
         <button type="button" aria-current={selected === run.id ? "true" : undefined}
-          onClick={() => setChosen(run.id)}>Workspace note · {new Date(run.created_at).toLocaleString()}</button>
+          onClick={() => setChosen(run.id)}>{run.workflow === "lead-qualification" ? "Lead qualification" : "Workspace note"} · {new Date(run.created_at).toLocaleString()}</button>
         <span className="badge">{labels[run.status] ?? run.status}</span>
       </li>)}</ol>}
     </section>
@@ -108,14 +132,31 @@ export function Workflows({ workspace, csrf, actor }: {
       <p>Workflow version {current.run.version} · {labels[current.run.status] ?? current.run.status}</p>
       {approval?.status === "pending" && <div className="stack">
         <h2>Approval request</h2>
-        <pre className="provider-result">{approval.snapshot.note}</pre>
+        {approval.snapshot.action === "lead_follow_up" ? <>
+          <dl><dt>From</dt><dd>{approval.snapshot.sender || "Not configured"}</dd>
+            <dt>To</dt><dd>{approval.snapshot.recipient}</dd>
+            <dt>Subject</dt><dd>{approval.snapshot.subject}</dd></dl>
+          <pre className="provider-result">{approval.snapshot.body}</pre>
+        </> : <pre className="provider-result">{approval.snapshot.note}</pre>}
         {canReview && current.run.created_by !== actor
           ? <div className="inline">
-            <button type="button" className="primary" disabled={busy} onClick={() => void decide("approved")}>Approve note</button>
-            <button type="button" className="quiet" disabled={busy} onClick={() => void decide("rejected")}>Reject note</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => void decide("approved")}>Approve action</button>
+            <button type="button" className="quiet" disabled={busy} onClick={() => void decide("rejected")}>Reject action</button>
           </div>
           : <p>Waiting for a workspace Manager or Admin who did not submit the note.</p>}
       </div>}
+      {canReview && (["email", "slack"] as const).filter((kind) =>
+        current.events.some((entry) => entry.event === `${kind}_needs_review`) &&
+        !current.events.some((entry) => entry.event.startsWith(`${kind}_reconciled_`))
+      ).map((kind) => <form className="stack" key={kind} onSubmit={(event) => void reconcile(event, kind)}>
+        <h2>Review {kind === "email" ? "email" : "Slack"} outcome</h2>
+        <label>Provider outcome<select name="outcome">
+          <option value="applied">Confirmed accepted</option>
+          <option value="failed">Confirmed rejected</option>
+        </select></label>
+        <label>Provider evidence<input name="evidence" required maxLength={400} /></label>
+        <button disabled={busy}>Record outcome</button>
+      </form>)}
       <ol className="member-list">{current.events.map((entry) => <li key={entry.id} className="member">
         <div><strong>{labels[entry.event] ?? entry.event}</strong>
           {entry.note && <p className="published-note">{entry.note}</p>}

@@ -43,3 +43,12 @@ Phase 0 established the architecture and the user approved moving to Phase 1. [P
 | Worker recovery | Celery Beat schedules bounded wakeups for durable PostgreSQL job rows. The scheduler function returns routing IDs. A per-run database lock serializes graph execution. | Use Celery messages as the only record of work | Missed and duplicated wakeups can be recovered from the durable job record. |
 | First approved action | Publish a workspace note to the run audit timeline. Approval records the exact payload digest and must come from a different Manager or Admin. | Start the engine with external sends | The first action exercises real approval, recovery and idempotency without needing delivery credentials. |
 | Outbox handoff | Enqueue the approved snapshot once per run and action key. Commit the audit publication and successful action in the same transaction. | Call an adapter directly from the approval node | A graph replay cannot duplicate the note. External acceptance and uncertain delivery handling are part of the lead integration phase. |
+
+## Phase 4
+
+| Decision | Choice | Reason |
+| --- | --- | --- |
+| Lead deduplication | One normalized email per workspace across form, CSV and webhook intake. | Duplicate submissions keep the original consent, owner and run. |
+| Qualification and ownership | Fixed first-version scoring weights and the submitting operator or configured webhook owner. Optional provider extraction records matching quotes. | Qualification remains explainable and usable with local data. |
+| Integration configuration | Deployment-configured Slack channel and SMTP server, plus one signed webhook workspace. | The application sends to explicitly configured destinations and exposes delivery evidence in the run. |
+| Uncertain delivery | Commit the claim before network I/O. Preserve uncertainty on replay, with Manager or Admin reconciliation supported by evidence. | An interrupted send does not generate a second dispatch. |
