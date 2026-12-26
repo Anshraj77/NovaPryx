@@ -27,6 +27,7 @@ def lead_engine() -> Iterator[Engine]:
     [
         ("send", "completed", 1),
         ("opt-out", "delivery_issue", 0),
+        ("disabled", "delivery_issue", 0),
         ("interrupted", "needs_review", 1),
     ],
 )
@@ -51,12 +52,18 @@ def test_lead_delivery(
     app = build_app(lead_engine, Settings(ORIGIN))
     with TestClient(app, base_url=ORIGIN) as author, TestClient(app, base_url=ORIGIN) as reviewer:
         _, email = account(lead_engine)
-        _, reviewer_email = account(lead_engine)
+        reviewer_id, reviewer_email = account(lead_engine)
         auth = login(author, email)
         wid = workspace(author, auth)
         monkeypatch.setenv("NOVAPRYX_DELIVERY_WORKSPACE", wid)
         review_auth = accept(reviewer, invite(author, auth, wid, reviewer_email, Role.MANAGER))
         root = f"/api/v1/workspaces/{wid}"
+        assigned = reviewer.put(
+            f"{root}/lead-settings/assignment",
+            headers=review_auth,
+            json={"owner_id": str(reviewer_id)},
+        )
+        assert assigned.status_code == 204, assigned.text
         payload = {
             "name": "Test Lead",
             "email": "lead@example.org",
@@ -68,6 +75,7 @@ def test_lead_delivery(
         accepted = author.post(f"{root}/leads", headers=auth, json=payload)
         assert accepted.status_code == 202, accepted.text
         lead = accepted.json()
+        assert lead["owner_id"] == str(reviewer_id)
         duplicate = author.post(
             f"{root}/leads/import",
             headers=auth,
@@ -85,6 +93,45 @@ def test_lead_delivery(
         assert author.get(f"{root}/leads").json()[0]["score"] == 65
         approval = pending["approval"]
         assert approval["snapshot"]["recipient"] == payload["email"]
+        if mode == "send":
+            # An editor cannot approve the revision they wrote. A second edit by the author
+            # permits the original reviewer to approve that new, immutable snapshot.
+            route = f"{root}/lead-drafts/{run}/revisions"
+            first = reviewer.post(
+                route,
+                headers=review_auth,
+                json={
+                    "approval_id": approval["id"],
+                    "subject": "Revised subject",
+                    "body": "Revision two.",
+                },
+            )
+            assert first.status_code == 201, first.text
+            changed = first.json()
+            denied = reviewer.post(
+                f"{root}/workflow-approvals/{changed['id']}/decision",
+                headers=review_auth,
+                json={"decision": "approved", "digest": changed["digest"]},
+            )
+            assert denied.status_code == 403
+            stale = reviewer.post(
+                f"{root}/workflow-approvals/{approval['id']}/decision",
+                headers=review_auth,
+                json={"decision": "approved", "digest": approval["digest"]},
+            )
+            assert stale.status_code == 409
+            second = author.post(
+                route,
+                headers=auth,
+                json={
+                    "approval_id": changed["id"],
+                    "subject": "Final subject",
+                    "body": "Revision three.",
+                },
+            )
+            assert second.status_code == 201, second.text
+            approval = second.json()
+            assert approval["revision"] == 3
         decision = reviewer.post(
             f"{root}/workflow-approvals/{approval['id']}/decision",
             headers=review_auth,
@@ -95,6 +142,12 @@ def test_lead_delivery(
             assert (
                 author.post(f"{root}/leads/{lead['id']}/opt-out", headers=auth).status_code == 200
             )
+        if mode == "disabled":
+            controls = f"{root}/lead-settings/integrations"
+            flags = {"email_enabled": False, "slack_enabled": True}
+            assert reviewer.put(controls, headers=review_auth, json=flags).status_code == 403
+            assert author.put(controls, headers=auth, json=flags).status_code == 204
+            assert not reviewer.get(f"{root}/lead-settings").json()["email_enabled"]
         if mode == "interrupted":
             with pytest.raises(TimeoutError):
                 process(lead_engine, tenant, run)
@@ -105,6 +158,13 @@ def test_lead_delivery(
         assert len(observed) == calls
         if observed:
             assert observed[0] == approval["snapshot"]
+        funnel = reviewer.get(f"{root}/lead-funnel").json()
+        assert funnel == {
+            "received": 1,
+            "scored": 1,
+            "approved": 1,
+            "accepted": int(mode == "send"),
+        }
         if mode == "interrupted":
             reviewed = reviewer.post(
                 f"{root}/lead-deliveries/{run}/email/reconcile",

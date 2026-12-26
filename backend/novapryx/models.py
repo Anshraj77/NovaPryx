@@ -178,13 +178,17 @@ class WorkflowApproval(Base):
         ForeignKeyConstraint(
             ("workspace_id", "run_id"), ("workflow_runs.workspace_id", "workflow_runs.id")
         ),
-        UniqueConstraint("workspace_id", "run_id", "node_key"),
+        UniqueConstraint(
+            "workspace_id", "run_id", "node_key", "revision", name="uq_approval_revision"
+        ),
     )
 
     workspace_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     run_id: Mapped[UUID] = mapped_column(Uuid)
     node_key: Mapped[str] = mapped_column(String(64))
+    revision: Mapped[int] = mapped_column(server_default="1")
+    edited_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     snapshot: Mapped[dict[str, object]] = mapped_column(JSONB)
     digest: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16))
@@ -261,3 +265,12 @@ class Lead(Base):
     evidence: Mapped[dict[str, object]] = mapped_column(JSONB)
     score: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LeadSettings(Base):
+    __tablename__ = "lead_settings"
+
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
+    owner_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    slack_enabled: Mapped[bool]
+    email_enabled: Mapped[bool]

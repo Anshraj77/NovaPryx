@@ -104,4 +104,14 @@ The first release uses fixed scoring rules, submits or assigns intake to the ope
 
 On a fresh PostgreSQL database, `uv run --locked pytest -q --tb=line` passed 20 tests with two opt-in checks skipped. Alembic found no schema drift. Ruff, mypy, frontend lint and type checks, and both production builds passed.
 
-The full Phase 4 gate remains open. Workspace configuration screens for integrations and assignment, editable draft revisions with renewed approval, and the planned lead board and funnel remain pending.
+The lead board, funnel, default assignment, and workspace delivery toggles are implemented. Draft edits now create immutable revisions, invalidate the previous pending approval, and require a reviewer who neither submitted the run nor edited the current draft. PostgreSQL tests cover stale approval rejection, revised content at dispatch, the assignment and funnel counts, and a disabled email channel. Destination credentials remain deployment-managed.
+
+The full Phase 4 gate remains open for live Slack delivery. A configured test channel and bot token are required for that check.
+
+After the controls were added, the PostgreSQL suite passed 21 tests with two opt-in checks skipped. The targeted lead, workflow and SMTP suite passed eight tests after sharing the score bands between the API and the evaluator. Migration, lint, type and build checks passed.
+
+The browser smoke check passed the score board, funnel, draft revision and mobile approval of the revised draft.
+
+## Phase 5
+
+The first evaluation slice runs without model calls. It measures the production scoring rules, classification bands and quote-grounding checks using versioned synthetic fixtures. CI fails if these offline expectations regress. Live provider comparison and retrieval metrics remain open. [Evaluation guide](docs/EVALS.md)

@@ -7,15 +7,32 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationError
-from sqlalchemy import select
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    ValidationError,
+    computed_field,
+)
+from sqlalchemy import func, select
 
 from novapryx.access import Auth, Db, workspace_scope
 from novapryx.db import set_workspace
 from novapryx.identity import lock_workspace
-from novapryx.models import Lead, Membership, Role, WorkflowOutbox, WorkflowRun
-from novapryx.workflows.routes import APPROVERS, OPERATORS, authorize_writer
-from novapryx.workflows.runtime import audit, ready_job
+from novapryx.models import (
+    Lead,
+    LeadSettings,
+    Membership,
+    Role,
+    WorkflowApproval,
+    WorkflowOutbox,
+    WorkflowRun,
+)
+from novapryx.workflows.lead_actions import classify_score
+from novapryx.workflows.routes import APPROVERS, OPERATORS, ApprovalView, authorize_writer
+from novapryx.workflows.runtime import audit, load_approval, locked_run, ready_job, snapshot_digest
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["leads"])
 
@@ -48,6 +65,21 @@ class Reconciliation(BaseModel):
     evidence: Annotated[str, Field(min_length=1, max_length=400)]
 
 
+class DraftRevision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approval_id: UUID
+    subject: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True,
+            min_length=1,
+            max_length=160,
+            pattern=r"^[^\r\n\x00]+$",
+        ),
+    ]
+    body: Annotated[str, Field(min_length=1, max_length=4000, pattern=r"^[^\x00]+$")]
+
+
 class LeadView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -62,6 +94,109 @@ class LeadView(BaseModel):
     score: int | None
     created_at: datetime
     follow_up_at: datetime | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def score_band(self) -> Literal["Awaiting score", "Cold", "Warm", "Hot"]:
+        return classify_score(self.score)
+
+
+class Assignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    owner_id: UUID | None
+
+
+class DeliveryControls(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    slack_enabled: bool
+    email_enabled: bool
+
+
+class LeadSettingsView(Assignment, DeliveryControls):
+    delivery_authorized: bool
+
+
+class Funnel(BaseModel):
+    received: int
+    scored: int
+    approved: int
+    accepted: int
+
+
+def lead_settings(db: Db, workspace_id: UUID) -> LeadSettings:
+    return db.get(LeadSettings, workspace_id) or LeadSettings(
+        workspace_id=workspace_id,
+        owner_id=None,
+        slack_enabled=True,
+        email_enabled=True,
+    )
+
+
+@router.get("/lead-settings")
+def settings_view(workspace_id: UUID, db: Db, auth: Auth) -> LeadSettingsView:
+    workspace_scope(db, workspace_id, auth[0].id)
+    settings = lead_settings(db, workspace_id)
+    return LeadSettingsView(
+        owner_id=settings.owner_id,
+        slack_enabled=settings.slack_enabled,
+        email_enabled=settings.email_enabled,
+        delivery_authorized=str(workspace_id) == environ.get("NOVAPRYX_DELIVERY_WORKSPACE"),
+    )
+
+
+@router.put("/lead-settings/assignment", status_code=204)
+def save_assignment(workspace_id: UUID, body: Assignment, db: Db, auth: Auth) -> None:
+    authorize_writer(db, workspace_id, auth[0].id, APPROVERS)
+    if body.owner_id:
+        member = db.get(Membership, (workspace_id, body.owner_id))
+        if member is None or member.role not in OPERATORS:
+            raise HTTPException(422, "Choose an eligible workspace member.")
+    settings = lead_settings(db, workspace_id)
+    settings.owner_id = body.owner_id
+    db.add(settings)
+
+
+@router.put("/lead-settings/integrations", status_code=204)
+def save_integrations(workspace_id: UUID, body: DeliveryControls, db: Db, auth: Auth) -> None:
+    workspace_scope(db, workspace_id, auth[0].id, write=True)
+    settings = lead_settings(db, workspace_id)
+    settings.slack_enabled = body.slack_enabled
+    settings.email_enabled = body.email_enabled
+    db.add(settings)
+
+
+@router.get("/lead-funnel")
+def funnel(workspace_id: UUID, db: Db, auth: Auth) -> Funnel:
+    workspace_scope(db, workspace_id, auth[0].id)
+    approved = (
+        select(WorkflowApproval.id)
+        .where(
+            WorkflowApproval.workspace_id == Lead.workspace_id,
+            WorkflowApproval.run_id == Lead.run_id,
+            WorkflowApproval.node_key == "review",
+            WorkflowApproval.status == "approved",
+        )
+        .exists()
+    )
+    accepted = (
+        select(WorkflowOutbox.id)
+        .where(
+            WorkflowOutbox.workspace_id == Lead.workspace_id,
+            WorkflowOutbox.run_id == Lead.run_id,
+            WorkflowOutbox.action_key == "email",
+            WorkflowOutbox.status == "applied",
+        )
+        .exists()
+    )
+    received, scored, reviewed, sent = db.execute(
+        select(
+            func.count(Lead.id),
+            func.count(Lead.score),
+            func.count(Lead.id).filter(approved),
+            func.count(Lead.id).filter(accepted),
+        ).where(Lead.workspace_id == workspace_id)
+    ).one()
+    return Funnel(received=received, scored=scored, approved=reviewed, accepted=sent)
 
 
 def intake(db: Db, workspace_id: UUID, actor: UUID, data: Intake, source: str) -> LeadView:
@@ -83,13 +218,15 @@ def intake(db: Db, workspace_id: UUID, actor: UUID, data: Intake, source: str) -
     )
     db.add(run)
     db.flush()
+    settings = lead_settings(db, workspace_id)
+    assignee = db.get(Membership, (workspace_id, settings.owner_id)) if settings.owner_id else None
     lead = Lead(
         workspace_id=workspace_id,
         run_id=run.id,
         name=data.name,
         company=data.company,
         email=address,
-        owner_id=actor,
+        owner_id=assignee.user_id if assignee and assignee.role in OPERATORS else actor,
         consent=data.consent,
         source=source,
         created_at=now,
@@ -254,3 +391,44 @@ def reconcile_delivery(
                 if len(statuses) == 2 and all(status == "applied" for status in statuses)
                 else "delivery_issue"
             )
+
+
+@router.post("/lead-drafts/{run_id}/revisions", status_code=201)
+def revise_draft(
+    workspace_id: UUID, run_id: UUID, payload: DraftRevision, db: Db, auth: Auth
+) -> ApprovalView:
+    actor = auth[0].id
+    authorize_writer(db, workspace_id, actor, OPERATORS)
+    run = locked_run(db, workspace_id, run_id)
+    if run is None or run.workflow != "lead-qualification":
+        raise HTTPException(404, "Lead run not found.")
+    if run.created_by != actor and workspace_scope(db, workspace_id, actor) not in APPROVERS:
+        raise HTTPException(403, "Only the submitter or a workspace reviewer can edit this draft.")
+    approval = load_approval(db, workspace_id, run.id)
+    if (
+        run.status != "waiting_approval"
+        or approval is None
+        or approval.status != "pending"
+        or payload.approval_id != approval.id
+    ):
+        raise HTTPException(409, "The draft changed or review is already complete.")
+    if not payload.body.strip():
+        raise HTTPException(422, "Body is required.")
+    snapshot = {**approval.snapshot, "subject": payload.subject, "body": payload.body}
+    if snapshot == approval.snapshot:
+        raise HTTPException(409, "Change the subject or body before saving a revision.")
+    approval.status = "superseded"
+    revision = WorkflowApproval(
+        workspace_id=workspace_id,
+        run_id=run.id,
+        node_key=approval.node_key,
+        revision=approval.revision + 1,
+        edited_by=actor,
+        status="pending",
+        snapshot=snapshot,
+        digest=snapshot_digest(snapshot),
+    )
+    db.add(revision)
+    audit(db, run, "lead_draft_revised", actor=actor, note=f"Revision {revision.revision}")
+    db.flush()
+    return ApprovalView.model_validate(revision)

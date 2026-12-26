@@ -53,6 +53,10 @@ async def extract(db: Session, lead: Lead) -> list[str]:
             ),
             Quotes,
         )
+    return grounded_quotes(result, notes)
+
+
+def grounded_quotes(result: Quotes, notes: str) -> list[str]:
     return [
         quote for quote in (result.budget, result.timing, result.fit) if quote and quote in notes
     ]
@@ -64,11 +68,21 @@ def find_lead(db: Session, run: WorkflowRun, *, lock: bool = False) -> Lead:
 
 
 def score_lead(lead: Lead) -> int:
+    return score_evidence(lead.evidence)
+
+
+def score_evidence(evidence: dict[str, object]) -> int:
     return sum(
         points
         for key, points in (("budget", 25), ("timing", 20), ("fit", 40), ("specificity", 15))
-        if lead.evidence.get(key) is True
+        if evidence.get(key) is True
     )
+
+
+def classify_score(score: int | None) -> Literal["Awaiting score", "Cold", "Warm", "Hot"]:
+    if score is None:
+        return "Awaiting score"
+    return "Hot" if score >= 75 else "Warm" if score >= 50 else "Cold"
 
 
 def email_snapshot(lead: Lead) -> dict[str, object]:

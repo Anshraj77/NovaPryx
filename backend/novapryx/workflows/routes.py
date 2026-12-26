@@ -45,6 +45,8 @@ class ApprovalView(BaseModel):
     digest: str
     status: str
     snapshot: dict[str, object]
+    revision: int
+    edited_by: UUID | None
     decided_by: UUID | None
     decided_at: datetime | None
 
@@ -149,8 +151,8 @@ def decide(
     run = locked_run(db, workspace_id, approval.run_id)
     if run is None:
         raise HTTPException(404, "Run not found.")
-    if run.created_by == actor:
-        raise HTTPException(403, "A different teammate must review the note.")
+    if actor in (run.created_by, approval.edited_by):
+        raise HTTPException(403, "A different teammate must review this action.")
     if payload.digest != approval.digest or snapshot_digest(approval.snapshot) != approval.digest:
         raise HTTPException(409, "The approval version does not match. Refresh and review again.")
     if approval.status == payload.decision:

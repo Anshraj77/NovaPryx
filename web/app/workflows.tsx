@@ -4,13 +4,14 @@ import { type FormEvent, useEffect, useState } from "react";
 import { api, type Workspace } from "./api-client";
 
 type Run = { id: string; status: string; created_by: string; created_at: string; version: number; workflow: string };
-type Approval = { id: string; status: string; digest: string; snapshot: Record<string, string> };
+type Approval = { id: string; status: string; digest: string; snapshot: Record<string, string>; revision: number; edited_by: string | null };
 type Audit = { id: string; event: string; note: string | null; created_at: string };
 type Detail = { run: Run; approval: Approval | null; events: Audit[] };
 
 const labels: Record<string, string> = {
   delivery_issue: "Delivery issue", needs_review: "Needs review",
   lead_received: "Lead received", lead_qualified: "Lead scored",
+  lead_draft_revised: "Follow-up draft revised",
   email_applied: "Accepted by SMTP", email_blocked: "Email blocked",
   email_failed: "Email rejected", email_needs_review: "Email needs review",
   slack_applied: "Slack accepted", slack_blocked: "Slack not configured",
@@ -90,6 +91,25 @@ export function Workflows({ workspace, csrf, actor, initialRun }: {
     }
   }
 
+  async function revise(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!approval || !selected) return;
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      await api(`${root}/lead-drafts/${selected}/revisions`, {
+        method: "POST", csrf,
+        body: { approval_id: approval.id, subject: fields.get("subject"), body: fields.get("body") },
+      });
+      setDetail(await api<Detail>(`${root}/workflow-runs/${selected}`));
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function reconcile(event: FormEvent<HTMLFormElement>, kind: "email" | "slack") {
     event.preventDefault();
     if (!selected) return;
@@ -133,17 +153,26 @@ export function Workflows({ workspace, csrf, actor, initialRun }: {
       {approval?.status === "pending" && <div className="stack">
         <h2>Approval request</h2>
         {approval.snapshot.action === "lead_follow_up" ? <>
+          <p>Draft revision {approval.revision}</p>
           <dl><dt>From</dt><dd>{approval.snapshot.sender || "Not configured"}</dd>
             <dt>To</dt><dd>{approval.snapshot.recipient}</dd>
             <dt>Subject</dt><dd>{approval.snapshot.subject}</dd></dl>
           <pre className="provider-result">{approval.snapshot.body}</pre>
+          {(canReview || (workspace.role !== "Viewer" && current.run.created_by === actor)) &&
+            <details key={approval.id}><summary>Edit follow-up draft</summary>
+              <form className="stack" onSubmit={revise}>
+                <label>Subject<input name="subject" defaultValue={approval.snapshot.subject} required maxLength={160} /></label>
+                <label>Message<textarea name="body" defaultValue={approval.snapshot.body} required maxLength={4000} /></label>
+                <button disabled={busy}>Save and request approval</button>
+              </form>
+            </details>}
         </> : <pre className="provider-result">{approval.snapshot.note}</pre>}
-        {canReview && current.run.created_by !== actor
+        {canReview && current.run.created_by !== actor && approval.edited_by !== actor
           ? <div className="inline">
             <button type="button" className="primary" disabled={busy} onClick={() => void decide("approved")}>Approve action</button>
             <button type="button" className="quiet" disabled={busy} onClick={() => void decide("rejected")}>Reject action</button>
           </div>
-          : <p>Waiting for a workspace Manager or Admin who did not submit the note.</p>}
+          : <p>Waiting for a Manager or Admin who did not submit the run or edit this draft.</p>}
       </div>}
       {canReview && (["email", "slack"] as const).filter((kind) =>
         current.events.some((entry) => entry.event === `${kind}_needs_review`) &&

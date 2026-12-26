@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from novapryx.db import database_url, set_workspace, transaction
 from novapryx.models import (
+    LeadSettings,
     WorkflowApproval,
     WorkflowAuditEvent,
     WorkflowJob,
@@ -143,11 +144,14 @@ def ready_job(db: Session, workspace_id: UUID, run_id: UUID) -> None:
 
 def load_approval(db: Session, workspace_id: UUID, run_id: UUID) -> WorkflowApproval | None:
     return db.scalar(
-        select(WorkflowApproval).where(
+        select(WorkflowApproval)
+        .where(
             WorkflowApproval.workspace_id == workspace_id,
             WorkflowApproval.run_id == run_id,
             WorkflowApproval.node_key == "review",
         )
+        .order_by(WorkflowApproval.revision.desc())
+        .limit(1)
     )
 
 
@@ -195,6 +199,12 @@ def compile_workflow(
 
     def review(state: RunState) -> RunState:
         decision = interrupt({"approval_id": state["approval_id"]})
+        if isinstance(decision, dict):
+            outcome = decision["outcome"]
+            approval_id = str(UUID(decision["approval_id"]))
+            if outcome == "approved" or outcome == "rejected":
+                return {"approval_id": approval_id, "decision": outcome}
+            raise ValueError("The approval decision is not valid.")
         if decision not in {"approved", "rejected"}:
             raise ValueError("The approval decision is not valid.")
         return {"decision": decision}
@@ -283,7 +293,11 @@ def deliver(engine: Engine, run: WorkflowRun, key: str) -> str:
             audit(db, run, f"{key}_needs_review", outbox=action.id)
         if action.status != "pending":
             return action.status
-        if str(run.workspace_id) != environ.get("NOVAPRYX_DELIVERY_WORKSPACE"):
+        settings = db.get(LeadSettings, run.workspace_id)
+        enabled = settings is None or (
+            settings.email_enabled if key == "email" else settings.slack_enabled
+        )
+        if not enabled or str(run.workspace_id) != environ.get("NOVAPRYX_DELIVERY_WORKSPACE"):
             action.status = "blocked"
             action.finished_at = datetime.now(UTC)
             audit(db, run, f"{key}_blocked", outbox=action.id)
@@ -418,7 +432,13 @@ def process(engine: Engine, workspace_id: UUID, run_id: UUID) -> None:
             saved = graph.get_state(config)
             if saved.interrupts:
                 if approval and approval.status in {"approved", "rejected"}:
-                    graph.invoke(Command(resume=approval.status), config, durability="sync")
+                    graph.invoke(
+                        Command(
+                            resume={"approval_id": str(approval.id), "outcome": approval.status}
+                        ),
+                        config,
+                        durability="sync",
+                    )
             elif saved.next:
                 graph.invoke(None, config, durability="sync")
             elif not saved.values:
