@@ -1,0 +1,35 @@
+# Deploy NovaPryx
+
+Deploy the Next.js frontend on Vercel and run FastAPI, the Celery worker and Celery Beat on a container host that keeps all three processes running. Use a dedicated PostgreSQL database and a Redis service with a TLS endpoint for Celery.
+
+## Prepare PostgreSQL
+
+Use the provider's direct PostgreSQL hostname for migrations, API transactions and workflow checkpoints. In a new database, connect with `psql` as the database owner with role-creation privileges. Supply distinct generated values for `NOVAPRYX_API_PASSWORD` and `NOVAPRYX_MIGRATOR_PASSWORD` in the shell, then run `psql -v ON_ERROR_STOP=1 --single-transaction -f infra/postgres/roles.sql` from the repository root with the provider's connection settings. This creates both roles and grants the migrator schema-creation privileges. The migrations grant the API role access to the required objects.
+
+Configure `NOVAPRYX_DB_HOST`, `NOVAPRYX_DB_PORT` (typically `5432`) and `NOVAPRYX_DB_NAME` on the migration job, API and worker. Set `NOVAPRYX_DB_SSLMODE=verify-full` and `NOVAPRYX_DB_SSLROOTCERT` to the path of a trusted CA bundle inside the container. Mount the provider CA when it uses a private CA. [PostgreSQL TLS documentation](https://www.postgresql.org/docs/current/libpq-ssl.html)
+
+## Run the backend
+
+Build one image from the `backend` directory with the existing Dockerfile. Use the same image revision for each process and keep credentials in the host's secret store.
+
+| Process | Command | Process-specific settings |
+| --- | --- | --- |
+| Migration job | `alembic upgrade head` | `NOVAPRYX_MIGRATOR_PASSWORD` |
+| API | Image default command | `NOVAPRYX_API_PASSWORD` and `NOVAPRYX_ORIGIN=https://<frontend-host>` |
+| Worker | `celery -A novapryx.workflows.worker:celery_app worker --loglevel=INFO --concurrency=2` | `NOVAPRYX_API_PASSWORD` and `NOVAPRYX_BROKER` |
+| Beat | `celery -A novapryx.workflows.worker:celery_app beat --loglevel=INFO --schedule=/tmp/novapryx-beat` | `NOVAPRYX_BROKER` |
+
+Run the migration job successfully before starting the API and worker. Keep one Beat instance so a single scheduler queues workflow sweeps. Give the worker and Beat the same `rediss://` broker URL with `ssl_cert_reqs=required` in its query string. Configure the public API endpoint to terminate HTTPS and forward to container port `8000`. Set the API health probe to `GET /health/ready`. [Celery Redis TLS configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html#broker-use-ssl)
+
+Use the exact browser origin in `NOVAPRYX_ORIGIN`, with HTTPS and no trailing slash. Leave `NOVAPRYX_LOCAL_HTTP` unset. If the demo needs model calls, share one stable `NOVAPRYX_CREDENTIAL_KEY` between the API and worker and configure the provider through the app. Use controlled test destinations for Slack and SMTP before enabling delivery.
+
+## Deploy the frontend
+
+Import the GitHub repository in Vercel. Set the root directory to `web`, framework to Next.js and Node.js version to 22. Enable Vercel system environment variables and set `NOVAPRYX_API_ORIGIN` to the hosted FastAPI HTTPS origin in the deployment environment. Next.js uses this value at build time for its same-origin `/api/v1/` rewrite. Redeploy after changing the API origin. Use the same frontend hostname the API is configured to accept. [Vercel project configuration](https://vercel.com/docs/project-configuration) · [Next.js rewrites](https://nextjs.org/docs/app/api-reference/config/next-config-js/rewrites)
+
+## Verify a deployment
+
+1. Check the API's `/health/live` and `/health/ready` endpoints. Check `/openapi.json` for the API schema.
+2. Open an interactive shell in the API container and run `python -m novapryx.bootstrap --email you@example.org --workspace "Demo workspace"`. Create a separate reviewer through the Team screen. Use disposable accounts and synthetic leads.
+3. Sign in through the frontend and confirm that requests reach the API. Submit a lead and confirm the worker scores it and pauses for review. Approve it as the second user and confirm that the run records the expected delivery outcome. Keep external channels disabled for the first smoke test, then verify them with approved test destinations.
+4. Check rollout, migration, worker and Beat logs if the flow stalls. If the browser rejects an authenticated write, check the exact `NOVAPRYX_ORIGIN` value and that the frontend was built with the correct API origin.

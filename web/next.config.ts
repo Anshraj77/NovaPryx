@@ -1,6 +1,19 @@
 import type { NextConfig } from "next";
 
-const apiOrigin = process.env.NOVAPRYX_API_ORIGIN ?? "http://127.0.0.1:8000";
+function getApiOrigin(): string {
+  const configuredOrigin = process.env.NOVAPRYX_API_ORIGIN;
+  if (process.env.VERCEL !== "1") {
+    return configuredOrigin ?? "http://127.0.0.1:8000";
+  }
+
+  const origin = URL.parse(configuredOrigin ?? "");
+  if (origin?.protocol !== "https:" || (configuredOrigin !== origin.origin && configuredOrigin !== `${origin.origin}/`)) {
+    throw new Error("Set NOVAPRYX_API_ORIGIN to the HTTPS origin of the hosted FastAPI service.");
+  }
+  return origin.origin;
+}
+
+const apiOrigin = getApiOrigin();
 
 const config: NextConfig = {
   output: "standalone",

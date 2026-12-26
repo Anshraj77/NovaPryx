@@ -12,6 +12,11 @@ from sqlalchemy.orm import Session
 
 
 def database_url(role: Literal["api", "migrator"]) -> URL:
+    tls_options = {}
+    if sslmode := environ.get("NOVAPRYX_DB_SSLMODE"):
+        tls_options["sslmode"] = sslmode
+    if sslrootcert := environ.get("NOVAPRYX_DB_SSLROOTCERT"):
+        tls_options["sslrootcert"] = sslrootcert
     return URL.create(
         "postgresql+psycopg",
         username=f"novapryx_{role}",
@@ -19,6 +24,7 @@ def database_url(role: Literal["api", "migrator"]) -> URL:
         host=environ.get("NOVAPRYX_DB_HOST", "127.0.0.1"),
         port=int(environ.get("NOVAPRYX_DB_PORT", "55432")),
         database=environ.get("NOVAPRYX_DB_NAME", "novapryx"),
+        query=tls_options,
     )
 
 

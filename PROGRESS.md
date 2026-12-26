@@ -115,3 +115,9 @@ The browser smoke check passed the score board, funnel, draft revision and mobil
 ## Phase 5
 
 The first evaluation slice runs without model calls. It measures the production scoring rules, classification bands and quote-grounding checks using versioned synthetic fixtures. CI fails if these offline expectations regress. Live provider comparison and retrieval metrics remain open. [Evaluation guide](docs/EVALS.md)
+
+## Phase 6
+
+Started deployment preparation. The Vercel build requires an HTTPS API origin, and the API, migrations and workflow checkpointer can use explicit PostgreSQL TLS settings. The [deployment guide](docs/DEPLOYMENT.md) records the service commands, roles, environment and smoke test.
+
+The live demo gate still needs a host for the API, worker and Beat, hosted PostgreSQL and Redis, a frontend project, and verification of the seeded approval flow. The reset workflow, deployment spend limits and portfolio deliverables remain open.

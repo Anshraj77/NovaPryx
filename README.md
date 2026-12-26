@@ -25,6 +25,10 @@ Open the app through the configured `localhost` URL so the request origin matche
 
 Local Compose explicitly opts into HTTP cookies. Use an HTTPS browser origin with `NOVAPRYX_LOCAL_HTTP` unset on a hosted installation so cookies carry Secure and HttpOnly flags and the `__Host-` prefix. The API gets the runtime database credentials. Alembic uses a separate schema owner.
 
+## Deploy to a host
+
+The [deployment guide](docs/DEPLOYMENT.md) covers Vercel, the FastAPI and Celery processes, PostgreSQL and Redis, and the hosted smoke test.
+
 ## Configure model providers
 
 For Docker Desktop, add `NOVAPRYX_OLLAMA_ORIGIN=http://host.docker.internal:11434` to `.env` and run `docker compose up -d --build --wait`. Run Ollama on the host with a model installed. The API also accepts `http://127.0.0.1:11434` when it runs directly on the host. Use the workspace **Providers** screen to enable Ollama, test the connection, discover models and run a streamed prompt. A cloud backend needs separately approved network access to a model service.
