@@ -40,6 +40,6 @@ Import the GitHub repository in Vercel. Set the root directory to `web`, framewo
 ## Verify a deployment
 
 1. Check the API's `/health/live` and `/health/ready` endpoints. Check `/openapi.json` for the API schema.
-2. Open an interactive shell in the API container and run `python -m novapryx.bootstrap --email you@example.org --workspace "Demo workspace"`. Create a separate reviewer through the Team screen. Use disposable accounts and synthetic leads.
-3. Sign in through the frontend and confirm that requests reach the API. Submit a lead and confirm the worker scores it and pauses for review. Approve it as the second user and confirm that the run records the expected delivery outcome. Keep external channels disabled for the first smoke test, then verify them with approved test destinations.
+2. Open an interactive shell in the API container and run `python -m novapryx.bootstrap --email you@example.org --workspace "Demo workspace" --seed-demo` with a fresh demo account. The command queues two synthetic leads and disables Slack and email delivery in the new workspace. Create a separate Manager through the Team screen.
+3. Sign in through the frontend and confirm that requests reach the API. Open **Leads** and confirm that the worker scores the two synthetic leads. Approve the hot lead as the second user and check that the execution records the approval and blocks external delivery. Verify delivery separately with approved test destinations. For a fresh walkthrough, create a new demo workspace with a new disposable email.
 4. Check rollout, migration, worker and Beat logs if the flow stalls. If the browser rejects an authenticated write, check the exact `NOVAPRYX_ORIGIN` value and that the frontend was built with the correct API origin.
