@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: novapryx-api
+    runtime: docker
+    plan: free
+    region: virginia
+    rootDir: backend
+    dockerCommand: novapryx-start demo
+    healthCheckPath: /health/ready
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NOVAPRYX_ORIGIN
+        sync: false
+      - key: NOVAPRYX_DB_HOST
+        sync: false
+      - key: NOVAPRYX_DB_NAME
+        value: novapryx
+      - key: NOVAPRYX_DB_PORT
+        value: '5432'
+      - key: NOVAPRYX_DB_SSLMODE
+        value: verify-full
+      - key: NOVAPRYX_DB_SSLROOTCERT
+        value: /etc/ssl/certs/ca-certificates.crt
+      - key: NOVAPRYX_API_PASSWORD
+        sync: false
+      - key: NOVAPRYX_BROKER
+        sync: false
+      - key: NOVAPRYX_SWEEP_INTERVAL
+        value: '30'
+      - key: NOVAPRYX_BROKER_POLL_INTERVAL
+        value: '20'

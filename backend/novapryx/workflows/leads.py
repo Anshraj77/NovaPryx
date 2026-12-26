@@ -30,7 +30,7 @@ from novapryx.models import (
     WorkflowOutbox,
     WorkflowRun,
 )
-from novapryx.workflows.lead_actions import classify_score
+from novapryx.workflows.lead_actions import classify_score, delivery_authorized
 from novapryx.workflows.routes import APPROVERS, OPERATORS, ApprovalView, authorize_writer
 from novapryx.workflows.runtime import audit, load_approval, locked_run, ready_job, snapshot_digest
 
@@ -140,7 +140,7 @@ def settings_view(workspace_id: UUID, db: Db, auth: Auth) -> LeadSettingsView:
         owner_id=settings.owner_id,
         slack_enabled=settings.slack_enabled,
         email_enabled=settings.email_enabled,
-        delivery_authorized=str(workspace_id) == environ.get("NOVAPRYX_DELIVERY_WORKSPACE"),
+        delivery_authorized=delivery_authorized(workspace_id),
     )
 
 

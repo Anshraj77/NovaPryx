@@ -4,6 +4,7 @@ from email.message import EmailMessage
 from os import environ
 from ssl import create_default_context
 from typing import Literal
+from uuid import UUID
 
 import httpx2
 from pydantic import BaseModel, ConfigDict
@@ -17,6 +18,12 @@ from novapryx.providers.contracts import ChatRequest, Kind, Message
 from novapryx.providers.service import connection, open_provider
 
 DeliveryState = Literal["applied", "blocked", "failed", "needs_review"]
+
+
+def delivery_authorized(workspace_id: UUID) -> bool:
+    return environ.get("NOVAPRYX_DISABLE_DELIVERY") != "1" and str(workspace_id) == environ.get(
+        "NOVAPRYX_DELIVERY_WORKSPACE"
+    )
 
 
 class Quotes(BaseModel):

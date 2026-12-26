@@ -28,6 +28,7 @@ def lead_engine() -> Iterator[Engine]:
         ("send", "completed", 1),
         ("opt-out", "delivery_issue", 0),
         ("disabled", "delivery_issue", 0),
+        ("deployment-disabled", "delivery_issue", 0),
         ("interrupted", "needs_review", 1),
     ],
 )
@@ -39,6 +40,7 @@ def test_lead_delivery(
     calls: int,
 ) -> None:
     monkeypatch.delenv("NOVAPRYX_LEAD_MODEL", raising=False)
+    monkeypatch.setenv("NOVAPRYX_DISABLE_DELIVERY", "1" if mode == "deployment-disabled" else "0")
     observed: list[dict[str, object]] = []
 
     def send(snapshot: dict[str, object]) -> str:
@@ -138,6 +140,10 @@ def test_lead_delivery(
             json={"decision": "approved", "digest": approval["digest"]},
         )
         assert decision.status_code == 200, decision.text
+        if mode == "deployment-disabled":
+            settings = reviewer.get(f"{root}/lead-settings").json()
+            assert settings["slack_enabled"] and settings["email_enabled"]
+            assert not settings["delivery_authorized"]
         if mode == "opt-out":
             assert (
                 author.post(f"{root}/leads/{lead['id']}/opt-out", headers=auth).status_code == 200

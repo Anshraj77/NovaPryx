@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 import { ApiError, api, type Member, type Role, roles, type Session, type Workspace } from "./api-client";
 import { Providers } from "./providers";
@@ -230,6 +231,7 @@ export function WorkspaceApp() {
             </button>}
           </form>
         </>}
+        {!acceptingInvitation && <Link className="text-link" href="/demo">Explore the demo</Link>}
       </div>
     </main>;
   }

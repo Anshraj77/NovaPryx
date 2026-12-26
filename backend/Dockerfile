@@ -10,7 +10,8 @@ FROM dependencies AS runtime
 COPY novapryx novapryx
 COPY alembic.ini .
 COPY migrations migrations
+COPY --chmod=755 start.sh /usr/local/bin/novapryx-start
 RUN useradd --system --uid 10001 --no-create-home novapryx
 USER novapryx
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
-CMD ["uvicorn", "novapryx.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
+CMD ["novapryx-start"]

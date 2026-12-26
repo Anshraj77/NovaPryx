@@ -1,6 +1,7 @@
 import subprocess
 from os import environ
 from pathlib import Path
+from re import fullmatch
 from time import monotonic, sleep
 
 import httpx2
@@ -14,7 +15,9 @@ def test_worker_restart() -> None:
     project = environ.get("NOVAPRYX_WORKFLOW_RESTART_PROJECT")
     if not project:
         pytest.skip("Requires an isolated Compose project with a live worker.")
-    assert project == "novapryx-phase3-check", "Use the disposable worker restart project."
+    assert fullmatch(r"novapryx-phase3-check(?:-[0-9a-f]{8})?", project), (
+        "Use a disposable worker restart project."
+    )
     origin = f"http://localhost:{environ.get('NOVAPRYX_WEB_PORT', '3200')}"
     compose = ["docker", "compose", "-p", project]
     checkout = Path(__file__).resolve().parents[2]

@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -75,10 +76,12 @@ def session_view(db: Session, user: User, token: str) -> SessionView:
 
 
 def build_app(engine: Engine | None = None, settings: Settings | None = None) -> FastAPI:
+    config = settings or Settings.load()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.engine = engine or api_engine()
-        app.state.settings = settings or Settings.load()
+        app.state.settings = config
         try:
             yield
         finally:
@@ -86,6 +89,13 @@ def build_app(engine: Engine | None = None, settings: Settings | None = None) ->
                 app.state.engine.dispose()
 
     app = FastAPI(title="NovaPryx API", version="1.0.0", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[config.origin],
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Content-Type", "X-CSRF-Token"],
+    )
 
     @app.middleware("http")
     async def response_headers(request: Request, call_next: RequestResponseEndpoint) -> Response:

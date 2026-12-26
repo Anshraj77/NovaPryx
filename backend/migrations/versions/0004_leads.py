@@ -1,5 +1,7 @@
 """Add tenant-scoped leads and publish the lead workflow."""
 
+import json
+
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
@@ -35,24 +37,22 @@ def upgrade() -> None:
         sa.column("version", sa.Integer()),
         sa.column("definition", JSONB()),
     )
-    op.bulk_insert(
-        versions,
-        [
-            {
-                "name": "lead-qualification",
-                "version": 1,
-                "definition": {
-                    "entry": "prepare",
-                    "nodes": {
-                        "prepare": "prepare_lead",
-                        "review": "review",
-                        "send": "enqueue_lead",
-                    },
-                    "edges": [["prepare", "review"], ["send", "__end__"]],
-                    "branches": {"review": {"approved": "send", "rejected": "__end__"}},
-                },
-            }
-        ],
+    definition = {
+        "entry": "prepare",
+        "nodes": {
+            "prepare": "prepare_lead",
+            "review": "review",
+            "send": "enqueue_lead",
+        },
+        "edges": [["prepare", "review"], ["send", "__end__"]],
+        "branches": {"review": {"approved": "send", "rejected": "__end__"}},
+    }
+    op.execute(
+        versions.insert().values(
+            name="lead-qualification",
+            version=1,
+            definition=sa.cast(op.inline_literal(json.dumps(definition)), JSONB()),
+        )
     )
 
 

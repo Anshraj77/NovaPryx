@@ -10,6 +10,16 @@ Configure `NOVAPRYX_DB_HOST`, `NOVAPRYX_DB_PORT` (typically `5432`) and `NOVAPRY
 
 ## Run the backend
 
+### Free Render portfolio demo
+
+Import the GitHub repository as a Render Blueprint. The repository's `render.yaml` selects one free Docker web service. Supply the Vercel origin, direct Neon hostname, `novapryx_api` password and Redis TLS URL through the Render environment settings. Run Alembic from an authenticated shell with the separate migration role before deploying the API. The web process listens on Render's `PORT` and health checks use `/health/ready`.
+
+The demo web service runs FastAPI, one Celery worker and Celery Beat in the same instance. Delivery is disabled for the whole instance. Render spins down free instances when idle, so scheduled work pauses until the service wakes. PostgreSQL retains queued workflows across restarts. Use independent always-on web, worker and Beat services for production schedules. [Render Blueprint configuration](https://render.com/docs/blueprint-spec) · [Render free service limits](https://render.com/docs/free)
+
+Use a Redis TLS endpoint that supports Celery's Redis transport, including blocking list operations. Use `rediss://` with `ssl_cert_reqs=required`. The hosted defaults use a 30-second sweep interval and a 20-second Redis poll interval. Watch the Redis command and PostgreSQL compute quotas during extended testing. [Upstash Redis with Render](https://upstash.com/docs/redis/quickstarts/render)
+
+### Linux host with Docker Compose
+
 For a Linux host with Docker Compose, copy `infra/hosted.env.example` to `.env.hosted`. Fill in the database and broker settings and protect the file with `chmod 600 .env.hosted`. Install a TLS reverse proxy on the host and route the API hostname to `127.0.0.1:8000` or the configured `NOVAPRYX_API_BIND_PORT`.
 
 ```sh
@@ -31,7 +41,7 @@ Build one image from the `backend` directory with the existing Dockerfile. Use t
 
 Run the migration job successfully before starting the API and worker. Keep one Beat instance so a single scheduler queues workflow sweeps. Give the worker and Beat the same `rediss://` broker URL with `ssl_cert_reqs=required` in its query string. Configure the public API endpoint to terminate HTTPS and forward to container port `8000`. Set the API health probe to `GET /health/ready`. [Celery Redis TLS configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html#broker-use-ssl)
 
-Use the exact browser origin in `NOVAPRYX_ORIGIN`, with HTTPS and no trailing slash. Leave `NOVAPRYX_LOCAL_HTTP` unset. If the demo needs model calls, share one stable `NOVAPRYX_CREDENTIAL_KEY` between the API and worker and configure the provider through the app. Use controlled test destinations for Slack and SMTP before enabling delivery.
+Use the exact browser origin in `NOVAPRYX_ORIGIN`, with HTTPS and no trailing slash. FastAPI's CORS and CSRF checks use this origin. Leave `NOVAPRYX_LOCAL_HTTP` unset. If authorized model calls are needed, share one stable `NOVAPRYX_CREDENTIAL_KEY` between the API and worker and configure the provider through the app. Leave cloud Ollama unset unless running a supported local endpoint inside the same host setup. Lead scoring uses its deterministic rules when model quotation is unavailable. `NOVAPRYX_DISABLE_DELIVERY=1` blocks Slack and SMTP for all workspaces. Before allowing delivery on a separate non-demo deployment, configure the intended workspace and controlled destinations.
 
 ## Deploy the frontend
 
@@ -43,3 +53,4 @@ Import the GitHub repository in Vercel. Set the root directory to `web`, framewo
 2. Open an interactive shell in the API container and run `python -m novapryx.bootstrap --email you@example.org --workspace "Demo workspace" --seed-demo` with a fresh demo account. The command queues two synthetic leads and disables Slack and email delivery in the new workspace. Create a separate Manager through the Team screen.
 3. Sign in through the frontend and confirm that requests reach the API. Open **Leads** and confirm that the worker scores the two synthetic leads. Approve the hot lead as the second user and check that the execution records the approval and blocks external delivery. Verify delivery separately with approved test destinations. For a fresh walkthrough, create a new demo workspace with a new disposable email.
 4. Check rollout, migration, worker and Beat logs if the flow stalls. If the browser rejects an authenticated write, check the exact `NOVAPRYX_ORIGIN` value and that the frontend was built with the correct API origin.
+5. Open `/demo` in a signed-out browser and change the scoring evidence. The sample leads and review walkthrough work without accounts, model calls or external delivery. This is a browser exercise. The authenticated workflow in step 3 checks persisted jobs and approvals.

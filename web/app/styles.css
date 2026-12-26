@@ -112,6 +112,13 @@ button[aria-pressed="true"] { border-color: var(--accent); color: #ddd7ff; }
 .error { color: var(--danger); border-color: #7c3d55; background: #351d2d; }
 .feedback { color: var(--success); border-color: #366554; background: #163229; }
 
+.text-link { color: var(--accent); text-decoration: underline; justify-self: start; }
+.text-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.demo-page { max-width: 48rem; }
+.demo-page button { white-space: normal; }
+.demo-page input[type="checkbox"] { width: auto; }
+.demo-page legend { margin-bottom: .55rem; color: var(--muted); }
+
 @media (max-width: 850px) {
   .member { align-items: flex-start; flex-direction: column; }
   .invite-form { grid-template-columns: minmax(0, 1fr) minmax(7rem, 10rem); }

@@ -1,6 +1,7 @@
 from functools import lru_cache
 from logging import getLogger
 from os import environ
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from celery import Celery
@@ -11,7 +12,19 @@ from novapryx.workflows.runtime import process, record_failure
 
 logger = getLogger(__name__)
 engine = lru_cache(maxsize=1)(api_engine)
-celery_app = Celery("novapryx", broker=environ.get("NOVAPRYX_BROKER", "redis://redis:6379/0"))
+broker_url = environ.get("NOVAPRYX_BROKER", "redis://redis:6379/0")
+if environ.get("NOVAPRYX_REQUIRE_REDIS_TLS") == "1":
+    broker = urlsplit(broker_url)
+    tls = parse_qs(broker.query, keep_blank_values=True)
+    if (
+        broker.scheme != "rediss"
+        or not broker.hostname
+        or tls.get("ssl_cert_reqs") != ["required"]
+        or tls.get("ssl_check_hostname", ["true"]) != ["true"]
+    ):
+        raise ValueError("Hosted Redis requires rediss and ssl_cert_reqs=required.")
+celery_app = Celery("novapryx", broker=broker_url)
+sweep_interval = max(1, int(environ.get("NOVAPRYX_SWEEP_INTERVAL", "2")))
 celery_app.conf.update(
     task_serializer="json",
     accept_content=["json"],
@@ -20,11 +33,14 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     worker_cancel_long_running_tasks_on_connection_loss=True,
     broker_connection_retry_on_startup=True,
+    broker_transport_options={
+        "polling_interval": max(1, int(environ.get("NOVAPRYX_BROKER_POLL_INTERVAL", "1"))),
+    },
     beat_schedule={
         "recover-due-workflows": {
             "task": "novapryx.workflows.sweep",
-            "schedule": 2.0,
-            "options": {"expires": 10},
+            "schedule": sweep_interval,
+            "options": {"expires": max(10, sweep_interval)},
         },
     },
 )

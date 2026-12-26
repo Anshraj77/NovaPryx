@@ -27,7 +27,7 @@ Local Compose explicitly opts into HTTP cookies. Use an HTTPS browser origin wit
 
 ## Deploy to a host
 
-The [deployment guide](docs/DEPLOYMENT.md) covers Vercel, the FastAPI and Celery processes, PostgreSQL and Redis, and the hosted smoke test.
+The [deployment guide](docs/DEPLOYMENT.md) covers Vercel, Render, FastAPI and Celery, Neon PostgreSQL, Redis, and the hosted smoke test. The public `/demo` route lets visitors try scoring synthetic leads without an account or model credentials. Sign in to exercise persisted workflows and approvals.
 
 ## Configure model providers
 

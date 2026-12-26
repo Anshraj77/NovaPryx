@@ -32,6 +32,7 @@ from novapryx.models import (
     WorkflowVersion,
 )
 from novapryx.workflows.lead_actions import (
+    delivery_authorized,
     email_snapshot,
     extract,
     find_lead,
@@ -297,7 +298,7 @@ def deliver(engine: Engine, run: WorkflowRun, key: str) -> str:
         enabled = settings is None or (
             settings.email_enabled if key == "email" else settings.slack_enabled
         )
-        if not enabled or str(run.workspace_id) != environ.get("NOVAPRYX_DELIVERY_WORKSPACE"):
+        if not enabled or not delivery_authorized(run.workspace_id):
             action.status = "blocked"
             action.finished_at = datetime.now(UTC)
             audit(db, run, f"{key}_blocked", outbox=action.id)

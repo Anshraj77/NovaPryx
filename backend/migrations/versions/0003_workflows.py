@@ -1,5 +1,7 @@
 """Create versioned workflows, approval state, outbox and scoped checkpoints."""
 
+import json
+
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
@@ -133,24 +135,22 @@ def upgrade() -> None:
         sa.column("version", sa.Integer()),
         sa.column("definition", JSONB()),
     )
-    op.bulk_insert(
-        versions,
-        [
-            {
-                "name": "workspace-note",
-                "version": 1,
-                "definition": {
-                    "entry": "prepare",
-                    "nodes": {
-                        "prepare": "prepare_note",
-                        "review": "review",
-                        "publish": "enqueue_note",
-                    },
-                    "edges": [["prepare", "review"], ["publish", "__end__"]],
-                    "branches": {"review": {"approved": "publish", "rejected": "__end__"}},
-                },
-            }
-        ],
+    definition = {
+        "entry": "prepare",
+        "nodes": {
+            "prepare": "prepare_note",
+            "review": "review",
+            "publish": "enqueue_note",
+        },
+        "edges": [["prepare", "review"], ["publish", "__end__"]],
+        "branches": {"review": {"approved": "publish", "rejected": "__end__"}},
+    }
+    op.execute(
+        versions.insert().values(
+            name="workspace-note",
+            version=1,
+            definition=sa.cast(op.inline_literal(json.dumps(definition)), JSONB()),
+        )
     )
 
 
