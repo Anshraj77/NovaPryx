@@ -10,6 +10,16 @@ Configure `NOVAPRYX_DB_HOST`, `NOVAPRYX_DB_PORT` (typically `5432`) and `NOVAPRY
 
 ## Run the backend
 
+For a Linux host with Docker Compose, copy `infra/hosted.env.example` to `.env.hosted`. Fill in the database and broker settings and protect the file with `chmod 600 .env.hosted`. Install a TLS reverse proxy on the host and route the API hostname to `127.0.0.1:8000` or the configured `NOVAPRYX_API_BIND_PORT`.
+
+```sh
+docker compose --env-file .env.hosted -f compose.hosted.yaml up -d --build --wait
+```
+
+The hosted Compose configuration builds the backend image and runs the migration job before starting the API and worker. The API listens on the host's loopback interface. Compose checks API readiness. To check the scheduler and worker, use `docker compose --env-file .env.hosted -f compose.hosted.yaml logs worker beat` and verify that the periodic sweep runs successfully. Add a Compose override to mount the database CA bundle on `migrate`, `api`, and `worker` if the CA is private. [Hosted Compose configuration](../compose.hosted.yaml) · [Docker Compose startup order](https://docs.docker.com/compose/how-tos/startup-order/)
+
+### Managed container services
+
 Build one image from the `backend` directory with the existing Dockerfile. Use the same image revision for each process and keep credentials in the host's secret store.
 
 | Process | Command | Process-specific settings |

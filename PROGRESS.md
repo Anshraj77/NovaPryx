@@ -121,3 +121,5 @@ The first evaluation slice runs without model calls. It measures the production 
 Started deployment preparation. The Vercel build requires an HTTPS API origin, and the API, migrations and workflow checkpointer can use explicit PostgreSQL TLS settings. The [deployment guide](docs/DEPLOYMENT.md) records the service commands, roles, environment and smoke test.
 
 The live demo gate still needs a host for the API, worker and Beat, hosted PostgreSQL and Redis, a frontend project, and verification of the seeded approval flow. The reset workflow, deployment spend limits and portfolio deliverables remain open.
+
+The hosted Compose configuration passed a local smoke test with disposable TLS PostgreSQL and Redis services. The migration job completed, the API passed readiness and served OpenAPI, the login CSRF cookie carried the Secure flag, and Beat dispatched a sweep that the worker completed. The public hostname, frontend connection and hosted approval flow still need verification.

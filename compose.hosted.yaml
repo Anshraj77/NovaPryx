@@ -1,0 +1,77 @@
+name: novapryx-hosted
+
+x-backend: &backend
+  build: ./backend
+  image: novapryx-backend:hosted
+
+x-database: &database
+  NOVAPRYX_DB_HOST: ${NOVAPRYX_DB_HOST:?Set the direct PostgreSQL hostname}
+  NOVAPRYX_DB_PORT: ${NOVAPRYX_DB_PORT:-5432}
+  NOVAPRYX_DB_NAME: ${NOVAPRYX_DB_NAME:?Set the PostgreSQL database name}
+  NOVAPRYX_DB_SSLMODE: verify-full
+  NOVAPRYX_DB_SSLROOTCERT: ${NOVAPRYX_DB_SSLROOTCERT:-/etc/ssl/certs/ca-certificates.crt}
+
+x-runtime: &runtime
+  <<: *database
+  NOVAPRYX_API_PASSWORD: ${NOVAPRYX_API_PASSWORD:?Set the runtime database password}
+  NOVAPRYX_CREDENTIAL_KEY: ${NOVAPRYX_CREDENTIAL_KEY:-}
+  NOVAPRYX_DELIVERY_WORKSPACE: ${NOVAPRYX_DELIVERY_WORKSPACE:-}
+
+x-broker: &broker
+  NOVAPRYX_BROKER: ${NOVAPRYX_BROKER:?Set the Redis TLS broker URL}
+
+services:
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: *database
+      NOVAPRYX_MIGRATOR_PASSWORD: ${NOVAPRYX_MIGRATOR_PASSWORD:?Set the migration database password}
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+    environment:
+      <<: *runtime
+      NOVAPRYX_ORIGIN: ${NOVAPRYX_ORIGIN:?Set the HTTPS frontend origin}
+      NOVAPRYX_LEAD_WEBHOOK_SECRET: ${NOVAPRYX_LEAD_WEBHOOK_SECRET:-}
+      NOVAPRYX_LEAD_WEBHOOK_WORKSPACE: ${NOVAPRYX_LEAD_WEBHOOK_WORKSPACE:-}
+      NOVAPRYX_LEAD_WEBHOOK_OWNER: ${NOVAPRYX_LEAD_WEBHOOK_OWNER:-}
+    ports:
+      - "127.0.0.1:${NOVAPRYX_API_BIND_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health/ready', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  worker:
+    <<: *backend
+    restart: unless-stopped
+    command: ["celery", "-A", "novapryx.workflows.worker:celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    environment:
+      <<: [*runtime, *broker]
+      NOVAPRYX_LEAD_MODEL: ${NOVAPRYX_LEAD_MODEL:-}
+      NOVAPRYX_LEAD_PROVIDER: ${NOVAPRYX_LEAD_PROVIDER:-}
+      NOVAPRYX_SLACK_TOKEN: ${NOVAPRYX_SLACK_TOKEN:-}
+      NOVAPRYX_SLACK_CHANNEL: ${NOVAPRYX_SLACK_CHANNEL:-}
+      NOVAPRYX_SMTP_HOST: ${NOVAPRYX_SMTP_HOST:-}
+      NOVAPRYX_SMTP_PORT: ${NOVAPRYX_SMTP_PORT:-465}
+      NOVAPRYX_SMTP_FROM: ${NOVAPRYX_SMTP_FROM:-}
+      NOVAPRYX_SMTP_USER: ${NOVAPRYX_SMTP_USER:-}
+      NOVAPRYX_SMTP_PASSWORD: ${NOVAPRYX_SMTP_PASSWORD:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  beat:
+    <<: *backend
+    restart: unless-stopped
+    command: ["celery", "-A", "novapryx.workflows.worker:celery_app", "beat", "--loglevel=INFO", "--schedule=/tmp/novapryx-beat"]
+    environment: *broker
+    depends_on:
+      worker:
+        condition: service_started
