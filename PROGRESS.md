@@ -127,3 +127,7 @@ The hosted Compose configuration passed a local smoke test with disposable TLS P
 Bootstrap can now seed a disposable demo workspace with delivery disabled. A PostgreSQL smoke test processed both synthetic leads through the production scorer (100 and 0) and verified that the hot lead reached the review queue.
 
 Created a dedicated NovaPryx project on Neon Free, applied migrations through `0006_lead_settings`, verified a certificate-checked login with the non-owner runtime role, and checked database CRUD with a disposable record. The free Render Blueprint uses a single API, worker and Beat instance, which pauses while Render sleeps. A separate always-on deployment is required for uninterrupted scheduling. The public `/demo` scoring walkthrough uses synthetic data and requires no account or provider key. The public API, managed Redis and Vercel release still need hosting access and a deployed smoke test.
+
+## Support cases
+
+Deployed the Support dashboard and applied the tenant-scoped case migration. The live Vercel-to-Render API loaded 100 labeled synthetic examples, and a second request added zero duplicates. The workspace contains 30 examples with guidance, 40 for review and 30 with sample resolutions. Focused PostgreSQL tests verified case submission, workspace isolation and resolution permissions. The compact Ollama model confirmed a playbook through the authenticated relay locally in nine output tokens.

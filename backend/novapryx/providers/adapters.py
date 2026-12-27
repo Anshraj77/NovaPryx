@@ -119,6 +119,10 @@ async def structured[T: BaseModel](
 
 
 class OllamaProvider(HttpProvider):
+    def __init__(self, client: httpx2.AsyncClient, *, allow_stream: bool = True):
+        super().__init__(client)
+        self.allow_stream = allow_stream
+
     async def installed(self) -> dict[str, str | None]:
         response = await self.get_json("api/tags")
         return {
@@ -133,7 +137,10 @@ class OllamaProvider(HttpProvider):
         result = await self.get_json("api/show", {"model": model_id})
         capabilities: list[Capability] = []
         if "completion" in result.get("capabilities", []):
-            capabilities.extend(("chat", "stream", "structured"))
+            capabilities.append("chat")
+            if self.allow_stream:
+                capabilities.append("stream")
+            capabilities.append("structured")
         if "tools" in result.get("capabilities", []):
             capabilities.append("tools")
         if "embedding" in result.get("capabilities", []):

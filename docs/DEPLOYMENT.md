@@ -43,6 +43,12 @@ Run the migration job successfully before starting the API and worker. Keep one 
 
 Use the exact browser origin in `NOVAPRYX_ORIGIN`, with HTTPS and no trailing slash. FastAPI's CORS and CSRF checks use this origin. Leave `NOVAPRYX_LOCAL_HTTP` unset. If authorized model calls are needed, share one stable `NOVAPRYX_CREDENTIAL_KEY` between the API and worker and configure the provider through the app. Leave cloud Ollama unset unless running a supported local endpoint inside the same host setup. Lead scoring uses its deterministic rules when model quotation is unavailable. `NOVAPRYX_DISABLE_DELIVERY=1` blocks Slack and SMTP for all workspaces. Before allowing delivery on a separate non-demo deployment, configure the intended workspace and controlled destinations.
 
+### Compact hosted Ollama
+
+To run model-assisted Support cases on Render, deploy `infra/ollama` as a separate Docker web service. Set its health check to `/health/ready`. The image installs `smollm2:135m-instruct-q4_0`. The relay accepts only this model for bounded, non-streaming case classification and requires a bearer token for model requests.
+
+Generate a random deployment token and set it as `NOVAPRYX_MODEL_TOKEN` on the model service. Set the same value as `NOVAPRYX_HOSTED_OLLAMA_TOKEN` on the NovaPryx API, along with its public HTTPS service origin in `NOVAPRYX_OLLAMA_ORIGIN`. Enable Ollama in the workspace's **Providers** settings. Free Render services share monthly instance hours and can sleep, so Support puts unavailable model requests in its review queue.
+
 ## Deploy the frontend
 
 Import the GitHub repository in Vercel. Set the root directory to `web`, framework to Next.js and Node.js version to 22. Enable Vercel system environment variables and set `NOVAPRYX_API_ORIGIN` to the hosted FastAPI HTTPS origin in the deployment environment. Next.js uses this value at build time for its same-origin `/api/v1/` rewrite. Redeploy after changing the API origin. Use the same frontend hostname the API is configured to accept. [Vercel project configuration](https://vercel.com/docs/project-configuration) · [Next.js rewrites](https://nextjs.org/docs/app/api-reference/config/next-config-js/rewrites)

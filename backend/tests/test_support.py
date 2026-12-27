@@ -1,5 +1,5 @@
 from fastapi.testclient import TestClient
-from pytest import MonkeyPatch
+from pytest import MonkeyPatch, raises
 from sqlalchemy.engine import Engine
 from test_identity import ORIGIN, accept, account, invite, login, workspace
 from test_identity import engine as engine
@@ -10,6 +10,18 @@ from novapryx.models import Role
 from novapryx.providers.contracts import Usage
 from novapryx.providers.service import Connection
 from novapryx.support import Playbook, Selection
+
+
+def test_hosted_ollama_requires_authentication(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv("NOVAPRYX_OLLAMA_ORIGIN", "https://test-model.onrender.com")
+    monkeypatch.delenv("NOVAPRYX_HOSTED_OLLAMA_TOKEN", raising=False)
+    with raises(ValueError, match="authenticated Render origin"):
+        Settings.load()
+    monkeypatch.setenv("NOVAPRYX_HOSTED_OLLAMA_TOKEN", "x" * 32)
+    assert Settings.load().ollama_token == "x" * 32
+    monkeypatch.setenv("NOVAPRYX_OLLAMA_ORIGIN", "https://other.example.org")
+    with raises(ValueError, match="authenticated Render origin"):
+        Settings.load()
 
 
 def test_workspace_support_cases(engine: Engine) -> None:

@@ -169,7 +169,7 @@ def connection(db: Session, workspace_id: UUID, kind: Kind, settings: Settings) 
     revision = current(db, workspace_id, kind)
     if not revision or not revision.enabled:
         raise HTTPException(409, "Provider is not configured or is disconnected.")
-    secret = None
+    secret = settings.ollama_token if kind == "ollama" else None
     origin = settings.ollama_origin
     if kind == "openai":
         origin = "https://api.openai.com/v1/"
@@ -195,7 +195,11 @@ def connection(db: Session, workspace_id: UUID, kind: Kind, settings: Settings) 
 @asynccontextmanager
 async def open_provider(config: Connection) -> AsyncIterator[Provider]:
     async with transport(config.origin, config.secret) as client:
-        yield OllamaProvider(client) if config.kind == "ollama" else OpenAIProvider(client)
+        yield (
+            OllamaProvider(client, allow_stream=config.secret is None)
+            if config.kind == "ollama"
+            else OpenAIProvider(client)
+        )
 
 
 async def discover(config: Connection) -> list[ModelInfo]:

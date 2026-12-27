@@ -34,6 +34,7 @@ class Settings:
     secure_cookies: bool = True
     ollama_origin: str | None = None
     credential_key: str | None = field(default=None, repr=False)
+    ollama_token: str | None = field(default=None, repr=False)
 
     @classmethod
     def load(cls) -> Self:
@@ -47,13 +48,26 @@ class Settings:
         if not insecure and url.scheme != "https":
             raise ValueError("Secure deployments require an HTTPS origin")
         ollama = environ.get("NOVAPRYX_OLLAMA_ORIGIN") or None
+        ollama_token = environ.get("NOVAPRYX_HOSTED_OLLAMA_TOKEN") or None
         if ollama and ollama not in {"http://127.0.0.1:11434", "http://host.docker.internal:11434"}:
-            raise ValueError("NOVAPRYX_OLLAMA_ORIGIN must be an approved local endpoint")
+            endpoint = urlsplit(ollama)
+            if (
+                endpoint.scheme != "https"
+                or not endpoint.hostname
+                or not endpoint.hostname.endswith(".onrender.com")
+                or ollama != f"https://{endpoint.hostname}"
+                or not ollama_token
+                or len(ollama_token) < 32
+            ):
+                raise ValueError("Use a local Ollama endpoint or an authenticated Render origin")
+        else:
+            ollama_token = None
         return cls(
             origin=origin,
             secure_cookies=not insecure,
             ollama_origin=ollama,
             credential_key=environ.get("NOVAPRYX_CREDENTIAL_KEY") or None,
+            ollama_token=ollama_token,
         )
 
 
