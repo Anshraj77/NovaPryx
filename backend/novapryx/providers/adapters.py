@@ -160,7 +160,10 @@ class OllamaProvider(HttpProvider):
             "model": request.model,
             "stream": stream,
             "messages": [m.model_dump() for m in request.messages],
-            "options": {"num_predict": request.max_output_tokens},
+            "options": {
+                "num_predict": request.max_output_tokens,
+                **({"num_ctx": request.context_tokens} if request.context_tokens else {}),
+            },
         }
         if request.schema_ is not None:
             body["format"] = request.schema_

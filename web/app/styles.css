@@ -118,6 +118,15 @@ button[aria-pressed="true"] { border-color: var(--accent); color: #ddd7ff; }
 .demo-page button { white-space: normal; }
 .demo-page input[type="checkbox"] { width: auto; }
 .demo-page legend { margin-bottom: .55rem; color: var(--muted); }
+.support-counts { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+.support-counts button { display: grid; text-align: left; white-space: normal; }
+.support-counts strong { font-size: 1.5rem; }
+.support-filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); align-items: end; }
+.support-browser { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 1rem; align-items: start; }
+.support-list { max-height: 32rem; overflow-y: auto; gap: .45rem; }
+.support-list button { width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.support-list small { display: block; }
+@media (max-width: 650px) { .support-browser { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 850px) {
   .member { align-items: flex-start; flex-direction: column; }

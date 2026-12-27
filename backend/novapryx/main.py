@@ -61,6 +61,7 @@ from novapryx.schemas import (
     UpdateRole,
     WorkspaceAccess,
 )
+from novapryx.support import router as support_router
 from novapryx.workflows.leads import router as lead_router
 from novapryx.workflows.routes import router as workflow_router
 
@@ -282,6 +283,7 @@ def build_app(engine: Engine | None = None, settings: Settings | None = None) ->
     app.include_router(provider_router)
     app.include_router(workflow_router)
     app.include_router(lead_router)
+    app.include_router(support_router)
     return app
 
 

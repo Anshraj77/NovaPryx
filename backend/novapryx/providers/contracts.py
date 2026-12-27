@@ -46,6 +46,7 @@ class ChatRequest(BaseModel):
     model: str
     messages: list[Message]
     max_output_tokens: int = Field(default=128, ge=1, le=4096)
+    context_tokens: int | None = Field(default=None, ge=512, le=8192)
     schema_: dict[str, Any] | None = None
     tools: list[Tool] = Field(default_factory=list)
 

@@ -1,0 +1,154 @@
+"use client";
+
+import { type FormEvent, useEffect, useState } from "react";
+import { api, type Workspace } from "./api-client";
+
+const states = {
+  guidance_ready: "Guidance ready",
+  needs_review: "Needs review",
+  resolved: "Resolved",
+} as const;
+type CaseStatus = keyof typeof states;
+
+type SupportCase = {
+  id: string;
+  created_by: string;
+  title: string;
+  details: string;
+  source: "sample" | "live";
+  status: CaseStatus;
+  method: "playbook" | "openai" | "ollama" | "manual";
+  guidance: string | null;
+  review_reason: string | null;
+  resolution: string | null;
+  created_at: string;
+};
+
+export function Support({ workspace, csrf, actor }: { workspace: Workspace; csrf: string; actor: string }) {
+  const [cases, setCases] = useState<SupportCase[]>([]);
+  const [active, setActive] = useState("");
+  const [status, setStatus] = useState<CaseStatus | "all">("all");
+  const [search, setSearch] = useState("");
+  const [source, setSource] = useState("all");
+  const [provider, setProvider] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const root = `/workspaces/${workspace.id}/support`;
+  const manager = workspace.role === "Admin" || workspace.role === "Manager";
+  const operator = workspace.role !== "Viewer";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<SupportCase[]>(`${root}/cases`, { signal: controller.signal })
+      .then((rows) => { setCases(rows); setLoading(false); })
+      .catch((failure: Error) => {
+        if (!controller.signal.aborted) { setError(failure.message); setLoading(false); }
+      });
+    return () => controller.abort();
+  }, [root]);
+
+  const searchTerm = search.trim().toLowerCase();
+  const visible = cases.filter((item) => (status === "all" || item.status === status)
+    && (source === "all" || item.source === source)
+    && `${item.title} ${item.details}`.toLowerCase().includes(searchTerm));
+  const selected = visible.find((item) => item.id === active) ?? visible[0];
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setNotice("");
+    setError("");
+    try { await action(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "The request failed."); }
+    finally { setBusy(false); }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = new FormData(form);
+    await run(async () => {
+      const item = await api<SupportCase>(`${root}/cases`, {
+        method: "POST", csrf, body: {
+          title: input.get("title"), details: input.get("details"),
+          ...(provider ? { assistant: { provider, model: String(input.get("model") ?? "").trim() } } : {}),
+        },
+      });
+      setCases((rows) => [item, ...rows]);
+      setActive(item.id);
+      setStatus("all"); setSource("all"); setSearch("");
+      setNotice(`Case added. ${states[item.status]}.`);
+      form.reset(); setProvider("");
+    });
+  }
+
+  async function loadSamples() {
+    await run(async () => {
+      const response = await api<{ added: number }>(`${root}/samples`, { method: "POST", csrf });
+      setCases(await api<SupportCase[]>(`${root}/cases`));
+      setStatus("all"); setSource("sample"); setSearch("");
+      setNotice(response.added ? `${response.added} sample cases added.` : "Sample cases are already available.");
+    });
+  }
+
+  async function resolve(event: FormEvent<HTMLFormElement>, id: string) {
+    event.preventDefault();
+    const resolution = new FormData(event.currentTarget).get("resolution");
+    await run(async () => {
+      const item = await api<SupportCase>(`${root}/cases/${id}/resolve`, { method: "POST", csrf, body: { resolution } });
+      setCases((rows) => rows.map((row) => row.id === id ? item : row));
+      setStatus("all"); setActive(id); setNotice("Resolution recorded.");
+    });
+  }
+
+  return <section className="stack" aria-labelledby="support-heading">
+    <div className="page-title"><h2 id="support-heading">Support dashboard</h2></div>
+    <div className="support-counts">
+      <button type="button" aria-pressed={status === "all"} onClick={() => setStatus("all")}><strong>{cases.length}</strong> Recent cases</button>
+      {Object.entries(states).map(([key, label]) => <button key={key} type="button" aria-pressed={status === key} onClick={() => setStatus(key as CaseStatus)}><strong>{cases.filter((item) => item.status === key).length}</strong> {label}</button>)}
+    </div>
+    {error && <p className="error" role="alert">{error}</p>}
+    {notice && <p className="feedback" role="status">{notice}</p>}
+    {operator && <details className="panel">
+      <summary>New support case</summary>
+      <form className="stack" onSubmit={submit}>
+        <label>Title<input name="title" minLength={3} maxLength={140} required /></label>
+        <label>Describe the issue<textarea name="details" minLength={8} maxLength={2000} required /></label>
+        <small>Exclude passwords, access tokens and customer secrets.</small>
+        {workspace.role === "Admin" && <label>AI classification when needed<select value={provider} onChange={(event) => setProvider(event.target.value)}>
+          <option value="">Use approved playbooks only</option><option value="ollama">Ollama</option><option value="openai">OpenAI</option>
+        </select></label>}
+        {provider && <>
+          <label>Configured model<input name="model" key={provider} required maxLength={180} defaultValue={provider === "ollama" ? "smollm2:135m-instruct-q4_0" : ""} /></label>
+          <small>Case text may be sent to the selected provider. The assistant can recommend approved guidance.</small>
+        </>}
+        <button className="primary" type="submit" disabled={busy}>{busy ? "Working…" : "Submit case"}</button>
+      </form>
+    </details>}
+    <div className="panel support-filters">
+      <label>Search cases<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+      <label>Case source<select value={source} onChange={(event) => setSource(event.target.value)}><option value="all">All cases</option><option value="live">Live submissions</option><option value="sample">Sample cases</option></select></label>
+      {manager && <button type="button" disabled={busy} onClick={loadSamples}>Load 100 sample cases</button>}
+    </div>
+    {loading ? <p role="status">Loading cases…</p> : !selected ? <p>No cases match these filters.</p> : <div className="support-browser">
+      <div className="panel support-list" aria-label="Case list">
+        {visible.map((item) => <button key={item.id} type="button" aria-pressed={selected.id === item.id} onClick={() => setActive(item.id)}>
+          {item.title}<small>{states[item.status]} · {item.source === "sample" ? "Sample" : "Live"}</small>
+        </button>)}
+      </div>
+      <section className="panel" aria-labelledby="case-detail">
+        <h2 id="case-detail">{selected.title}</h2>
+        <p>{selected.source === "sample" ? "Synthetic sample" : "Live case"} · {states[selected.status]}</p>
+        <p className="published-note">{selected.details}</p>
+        {selected.guidance && <><h3>Recommended steps</h3><p>{selected.guidance}</p><small>Source: {selected.method === "playbook" ? "Approved playbook" : `Approved playbook selected by ${selected.method === "openai" ? "OpenAI" : "Ollama"}`}</small></>}
+        {selected.review_reason && selected.status !== "resolved" && <p>{selected.review_reason}</p>}
+        {selected.resolution && <><h3>Recorded resolution</h3><p className="published-note">{selected.resolution}</p></>}
+        {(selected.status === "guidance_ready" && operator || selected.status === "needs_review" && manager && (selected.source === "sample" || selected.created_by !== actor)) && <form key={selected.id} className="stack" onSubmit={(event) => resolve(event, selected.id)}>
+          <label>What resolved this case?<textarea name="resolution" minLength={5} maxLength={2000} required /></label>
+          <button type="submit" disabled={busy}>Record resolution</button>
+        </form>}
+      </section>
+    </div>}
+  </section>;
+}

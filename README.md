@@ -29,6 +29,12 @@ Local Compose explicitly opts into HTTP cookies. Use an HTTPS browser origin wit
 
 The [deployment guide](docs/DEPLOYMENT.md) covers Vercel, Render, FastAPI and Celery, Neon PostgreSQL, Redis, and the hosted smoke test. The public `/demo` route lets visitors try scoring synthetic leads without an account or model credentials. Sign in to exercise persisted workflows and approvals.
 
+## Resolve support cases
+
+The **Support** dashboard tracks live cases separately from sample data. Managers or Admins can load 100 synthetic cases once per workspace. Use the status tiles, source selector and search box to explore them. The assistant returns approved guidance for familiar requests. A teammate records the outcome, and a different Manager or Admin reviews sensitive or uncertain live cases.
+
+To try model-assisted classification locally, run `ollama pull smollm2:135m-instruct-q4_0` and enable Ollama under **Providers**. When submitting a case as an Admin, choose Ollama and the model name. OpenAI is also supported when configured. Case classification limits the model reply to 64 tokens and only accepts matching evidence from the case. The hosted dashboard uses playbooks when a model provider is unavailable.
+
 ## Configure model providers
 
 For Docker Desktop, add `NOVAPRYX_OLLAMA_ORIGIN=http://host.docker.internal:11434` to `.env` and run `docker compose up -d --build --wait`. Run Ollama on the host with a model installed. The API also accepts `http://127.0.0.1:11434` when it runs directly on the host. Use the workspace **Providers** screen to enable Ollama, test the connection, discover models and run a streamed prompt. A cloud backend needs separately approved network access to a model service.
