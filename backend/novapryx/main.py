@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -52,7 +52,23 @@ from novapryx.identity import (
     verify_password,
     workspace_access,
 )
-from novapryx.models import Invitation, Membership, User
+from novapryx.models import (
+    Invitation,
+    Lead,
+    LeadSettings,
+    Membership,
+    ProviderAttempt,
+    ProviderCredential,
+    ProviderVersion,
+    SupportCase,
+    User,
+    WorkflowApproval,
+    WorkflowAuditEvent,
+    WorkflowJob,
+    WorkflowOutbox,
+    WorkflowRun,
+    Workspace,
+)
 from novapryx.overview import router as overview_router
 from novapryx.providers.routes import router as provider_router
 from novapryx.schemas import (
@@ -188,6 +204,28 @@ def build_app(engine: Engine | None = None, settings: Settings | None = None) ->
     @app.post("/api/v1/workspaces", status_code=201)
     def add_workspace(data: CreateWorkspace, db: Db, auth: Auth) -> WorkspaceAccess:
         return create_workspace(db, data.name, auth[0].id)
+
+    @app.delete("/api/v1/workspaces/{workspace_id}", status_code=204)
+    def delete_workspace(workspace_id: UUID, db: Db, auth: Auth) -> None:
+        workspace_scope(db, workspace_id, auth[0].id, write=True)
+        for model in (
+            WorkflowAuditEvent,
+            WorkflowOutbox,
+            WorkflowApproval,
+            WorkflowJob,
+            Lead,
+            LeadSettings,
+            WorkflowRun,
+            ProviderAttempt,
+            ProviderCredential,
+            ProviderVersion,
+            SupportCase,
+            Invitation,
+            Membership,
+        ):
+            db.execute(delete(model).where(model.workspace_id == workspace_id))
+        db.execute(delete(Workspace).where(Workspace.id == workspace_id))
+        set_workspace(db, None)
 
     @app.get("/api/v1/workspaces/{workspace_id}/members")
     def members(workspace_id: UUID, db: Db, auth: Auth, after: UUID | None = None) -> list[Member]:

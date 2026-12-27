@@ -81,11 +81,14 @@ export function WorkspaceApp() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [section, setSection] = useState<WorkspaceSection>("overview");
-  const [theme, setTheme] = useState<"dark" | "light">(() =>
-    typeof window !== "undefined" && window.localStorage.getItem("novapryx_theme") === "light"
-      ? "light"
-      : "dark"
-  );
+  const [theme, setTheme] = useState<"midnight" | "light" | "aurora" | "sketchbook" | "oni">(() => {
+    if (typeof window === "undefined") return "midnight";
+    const saved = window.localStorage.getItem("novapryx_theme");
+    return saved === "light" || saved === "aurora" || saved === "sketchbook" || saved === "oni"
+      ? saved
+      : "midnight";
+  });
+  const [deleteConfirm, setDeleteConfirm] = useState("");
   const [leadRun, setLeadRun] = useState<{ workspaceId: string; id: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -119,7 +122,7 @@ export function WorkspaceApp() {
   }
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.theme = theme === "midnight" ? "" : theme;
   }, [theme]);
 
   useEffect(() => {
@@ -133,10 +136,14 @@ export function WorkspaceApp() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  function toggleTheme() {
-    const next = theme === "dark" ? "light" : "dark";
+  function changeTheme(next: "midnight" | "light" | "aurora" | "sketchbook" | "oni") {
     setTheme(next);
     window.localStorage.setItem("novapryx_theme", next);
+  }
+
+  function cycleTheme() {
+    const order = ["midnight", "light", "aurora", "sketchbook", "oni"] as const;
+    changeTheme(order[(order.indexOf(theme) + 1) % order.length]);
   }
 
   useEffect(() => {
@@ -347,9 +354,9 @@ export function WorkspaceApp() {
     })),
     {
       id: "action-theme",
-      label: theme === "dark" ? "Switch to Light theme" : "Switch to Dark theme",
-      hint: "Appearance",
-      action: toggleTheme,
+      label: "Cycle theme (Midnight / Daylight / Aurora)",
+      hint: `Current: ${theme}`,
+      action: cycleTheme,
     },
     ...(session.workspaces.length > 1
       ? session.workspaces.map((item) => ({
@@ -394,9 +401,18 @@ export function WorkspaceApp() {
         <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Open quick command palette">
           Quick jump (Ctrl+K)
         </button>
-        <button type="button" onClick={toggleTheme} aria-label="Toggle color theme">
-          {theme === "dark" ? "Light theme" : "Dark theme"}
-        </button>
+        <select
+          aria-label="Color theme"
+          value={theme}
+          onChange={(event) => changeTheme(event.target.value as "midnight" | "light" | "aurora" | "sketchbook" | "oni")}
+          style={{ width: "auto" }}
+        >
+          <option value="midnight">Theme: Midnight</option>
+          <option value="light">Theme: Daylight</option>
+          <option value="aurora">Theme: Aurora</option>
+          <option value="sketchbook">Theme: Sketchbook</option>
+          <option value="oni">Theme: Oni Garden</option>
+        </select>
         <button type="button" disabled={busy} onClick={signOut}>Sign out</button>
       </header>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={commandItems} />
@@ -449,6 +465,29 @@ export function WorkspaceApp() {
             })}>Copy link</button>
             <small>Expires {new Date(invitation.expires_at).toLocaleString()}</small>
           </div>}
+        </section>}
+        {admin && workspace && section === "team" && <section className="panel" aria-labelledby="delete-ws-heading">
+          <h2 id="delete-ws-heading">Remove workspace</h2>
+          <p>Deleting <strong>{workspace.name}</strong> permanently removes its leads, workflows, support cases, and members.</p>
+          <form className="invite-form" onSubmit={(event) => {
+            event.preventDefault();
+            if (deleteConfirm.trim() !== workspace.name) return;
+            void run(async () => {
+              await api(`/workspaces/${workspace.id}`, { method: "DELETE", csrf: session.csrf_token });
+              const remaining = session.workspaces.filter((item) => item.id !== workspace.id);
+              setSession({ ...session, workspaces: remaining });
+              setSelection(remaining[0]?.id ?? "");
+              setDeleteConfirm("");
+              setStatus(`Deleted workspace "${workspace.name}".`);
+            });
+          }}>
+            <label>Type <strong>{workspace.name}</strong> to confirm
+              <input value={deleteConfirm} onChange={(event) => setDeleteConfirm(event.target.value)} required />
+            </label>
+            <button className="quiet" disabled={busy || deleteConfirm.trim() !== workspace.name}>
+              Delete workspace
+            </button>
+          </form>
         </section>}
       </div>
     </main>

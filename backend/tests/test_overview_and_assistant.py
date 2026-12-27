@@ -162,3 +162,11 @@ def test_overview_assistant_lead_detail_and_workflow_controls(
             )
             assert ai_reply.status_code == 200
             assert ai_reply.json()["source"] == "ai_provider"
+
+        # Workspace deletion: Viewer forbidden, Admin succeeds
+        del_forbidden = viewer.delete(f"{root}", headers=viewer_auth)
+        assert del_forbidden.status_code == 403
+        del_ok = admin.delete(f"{root}", headers=auth)
+        assert del_ok.status_code == 204
+        gone = admin.get(f"{root}/overview", headers=auth)
+        assert gone.status_code == 404

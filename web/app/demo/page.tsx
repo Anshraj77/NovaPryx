@@ -17,7 +17,7 @@ export default function DemoPage() {
 
   const [workspaceId, setWorkspaceId] = useState("all");
   const [tab, setTab] = useState<DemoTab>("sandbox");
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [theme, setTheme] = useState<"midnight" | "light" | "aurora" | "sketchbook" | "oni">("midnight");
 
   // Scoring sandbox state
   const [state, setState] = useState(() => selectLead(0));
@@ -95,10 +95,9 @@ export default function DemoPage() {
   ).length;
   const totalRecords = scopedLeads.length + scopedProblems.length + scopedWorkflows.length;
 
-  function toggleDemoTheme() {
-    const next = theme === "dark" ? "light" : "dark";
+  function changeDemoTheme(next: "midnight" | "light" | "aurora" | "sketchbook" | "oni") {
     setTheme(next);
-    document.documentElement.dataset.theme = next;
+    document.documentElement.dataset.theme = next === "midnight" ? "" : next;
   }
 
   function runDemoAssistant(event: FormEvent<HTMLFormElement>) {
@@ -209,9 +208,18 @@ export default function DemoPage() {
       <header className="stack demo-header">
         <div className="overview-header">
           <Link className="text-link" href="/">← NovaPryx Sign-in</Link>
-          <button type="button" onClick={toggleDemoTheme}>
-            {theme === "dark" ? "Light theme" : "Dark theme"}
-          </button>
+          <select
+            aria-label="Demo color theme"
+            value={theme}
+            onChange={(event) => changeDemoTheme(event.target.value as "midnight" | "light" | "aurora" | "sketchbook" | "oni")}
+            style={{ width: "auto" }}
+          >
+            <option value="midnight">Theme: Midnight</option>
+            <option value="light">Theme: Daylight</option>
+            <option value="aurora">Theme: Aurora</option>
+            <option value="sketchbook">Theme: Sketchbook</option>
+            <option value="oni">Theme: Oni Garden</option>
+          </select>
         </div>
         <h1>NovaPryx Interactive Workspaces Demo</h1>
         <p>
