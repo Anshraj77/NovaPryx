@@ -358,6 +358,14 @@ export function WorkspaceApp() {
       hint: `Current: ${theme}`,
       action: cycleTheme,
     },
+    ...(workspace?.role === "Admin"
+      ? [{
+          id: "action-delete-ws",
+          label: `Remove workspace (${workspace.name})`,
+          hint: "Team / Danger zone",
+          action: () => selectSection("team"),
+        }]
+      : []),
     ...(session.workspaces.length > 1
       ? session.workspaces.map((item) => ({
           id: `ws-${item.id}`,
@@ -393,6 +401,14 @@ export function WorkspaceApp() {
           <label>Workspace name<input name="name" required maxLength={80} /></label>
           <button type="submit" disabled={busy}>Create workspace</button>
         </form>
+        {admin && workspace && <button
+          type="button"
+          className="quiet"
+          style={{ marginTop: ".6rem", width: "100%" }}
+          onClick={() => selectSection("team")}
+        >
+          Remove workspace…
+        </button>}
       </div>
     </aside>
     <main className="content" ref={mainContent} tabIndex={-1}>

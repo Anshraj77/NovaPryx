@@ -6,9 +6,9 @@ from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import anyio
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from novapryx.access import Auth, Db, settings_for, workspace_scope
@@ -206,6 +206,13 @@ def new_case(workspace: UUID, actor: UUID, title: str, details: str, source: str
     return case
 
 
+class CasePage(BaseModel):
+    records: list[CaseView]
+    total: int
+    page_size: int
+    counts: dict[str, int]
+
+
 @router.get("/cases")
 def cases(workspace_id: UUID, db: Db, auth: Auth) -> list[CaseView]:
     workspace_scope(db, workspace_id, auth[0].id)
@@ -218,6 +225,54 @@ def cases(workspace_id: UUID, db: Db, auth: Auth) -> list[CaseView]:
             .limit(250)
         )
     ]
+
+
+@router.get("/case-records")
+def case_records(
+    workspace_id: UUID,
+    db: Db,
+    auth: Auth,
+    q: str = Query(default="", max_length=200),
+    status: str = Query(default="", max_length=24),
+    source: str = Query(default="", max_length=12),
+    page: int = Query(default=1, ge=1, le=10000),
+) -> CasePage:
+    workspace_scope(db, workspace_id, auth[0].id)
+    base = select(SupportCase).where(SupportCase.workspace_id == workspace_id)
+    if term := q.strip():
+        base = base.where(
+            or_(
+                SupportCase.title.icontains(term, autoescape=True),
+                SupportCase.details.icontains(term, autoescape=True),
+            )
+        )
+    if status and status != "all":
+        base = base.where(SupportCase.status == status)
+    if source and source != "all":
+        base = base.where(SupportCase.source == source)
+
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    page_size = 25
+    rows = db.scalars(
+        base.order_by(SupportCase.created_at.desc(), SupportCase.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    status_counts = {
+        st: count
+        for st, count in db.execute(
+            select(SupportCase.status, func.count())
+            .where(SupportCase.workspace_id == workspace_id)
+            .group_by(SupportCase.status)
+        )
+    }
+    all_count = sum(status_counts.values())
+    return CasePage(
+        records=[CaseView.model_validate(row) for row in rows],
+        total=total,
+        page_size=page_size,
+        counts={"all": all_count, **status_counts},
+    )
 
 
 @router.post("/cases", status_code=201)
@@ -268,20 +323,57 @@ def add_case(
 
 
 @router.post("/samples")
-def add_samples(workspace_id: UUID, db: Db, auth: Auth) -> dict[str, int]:
+def add_samples(
+    workspace_id: UUID,
+    db: Db,
+    auth: Auth,
+    count: int = Query(default=100, ge=100, le=5000),
+) -> dict[str, int]:
     actor = auth[0].id
     authorize_writer(db, workspace_id, actor, APPROVERS)
     rows = []
-    for scenario in SCENARIOS:
-        for title, details in SAMPLES:
-            case = new_case(workspace_id, actor, f"{title} · {scenario}", details, "sample")
-            outcome = (
-                SAMPLE_OUTCOMES.get(case.playbook or "") if scenario in SCENARIOS[:5] else None
+    if count == 100:
+        for scenario in SCENARIOS:
+            for title, details in SAMPLES:
+                case = new_case(workspace_id, actor, f"{title} · {scenario}", details, "sample")
+                outcome = (
+                    SAMPLE_OUTCOMES.get(case.playbook or "") if scenario in SCENARIOS[:5] else None
+                )
+                rows.append(
+                    dict(
+                        workspace_id=workspace_id,
+                        id=uuid5(NAMESPACE_URL, f"{workspace_id}/{scenario}/{title}"),
+                        created_by=actor,
+                        title=case.title,
+                        details=details,
+                        source=case.source,
+                        status="resolved" if outcome else case.status,
+                        method=case.method,
+                        guidance=case.guidance,
+                        playbook=case.playbook,
+                        review_reason=case.review_reason,
+                        created_at=case.created_at,
+                        resolution=outcome,
+                        resolved_at=case.created_at if outcome else None,
+                    )
+                )
+    else:
+        for idx in range(count):
+            scenario = SCENARIOS[idx % len(SCENARIOS)]
+            title, details = SAMPLES[(idx // len(SCENARIOS)) % len(SAMPLES)]
+            batch_num = idx // (len(SCENARIOS) * len(SAMPLES)) + 1
+            case = new_case(
+                workspace_id,
+                actor,
+                f"{title} · {scenario} #{batch_num}",
+                details,
+                "sample",
             )
+            outcome = SAMPLE_OUTCOMES.get(case.playbook or "") if idx % 3 == 0 else None
             rows.append(
                 dict(
                     workspace_id=workspace_id,
-                    id=uuid5(NAMESPACE_URL, f"{workspace_id}/{scenario}/{title}"),
+                    id=uuid5(NAMESPACE_URL, f"{workspace_id}/bulk/{idx}"),
                     created_by=actor,
                     title=case.title,
                     details=details,
@@ -296,10 +388,14 @@ def add_samples(workspace_id: UUID, db: Db, auth: Auth) -> dict[str, int]:
                     resolved_at=case.created_at if outcome else None,
                 )
             )
-    inserted = db.scalars(
-        insert(SupportCase).values(rows).on_conflict_do_nothing().returning(SupportCase.id)
-    ).all()
-    return {"added": len(inserted)}
+    added = 0
+    for start in range(0, len(rows), 500):
+        chunk = rows[start : start + 500]
+        inserted = db.scalars(
+            insert(SupportCase).values(chunk).on_conflict_do_nothing().returning(SupportCase.id)
+        ).all()
+        added += len(inserted)
+    return {"added": added}
 
 
 @router.post("/cases/{case_id}/resolve")
