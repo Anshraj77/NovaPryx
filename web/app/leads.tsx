@@ -5,13 +5,19 @@ import { api, type Member, type Workspace } from "./api-client";
 
 type Lead = {
   id: string; run_id: string; name: string; company: string; email: string; consent: boolean;
-  owner_id: string;
+  owner_id: string; status: string;
   score: number | null; score_band: typeof bands[number];
   evidence: Record<string, boolean | string | number>; follow_up_at: string | null;
 };
 type Funnel = { received: number; scored: number; approved: number; accepted: number };
 type LeadSettings = { owner_id: string | null; email_enabled: boolean; slack_enabled: boolean; delivery_authorized: boolean };
 const bands = ["Awaiting score", "Cold", "Warm", "Hot"] as const;
+const workflowStatuses = ["queued", "waiting_approval", "completed", "rejected", "needs_review", "delivery_issue", "failed"];
+type LeadPage = { records: Lead[]; total: number; page_size: number };
+
+function statusLabel(status: string) {
+  return status.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
+}
 
 function LeadControls({ workspace, csrf }: { workspace: Workspace; csrf: string }) {
   const root = `/workspaces/${workspace.id}`;
@@ -78,36 +84,85 @@ function LeadControls({ workspace, csrf }: { workspace: Workspace; csrf: string 
   </section>;
 }
 
-export function Leads({ workspace, csrf, openRun }: {
-  workspace: Workspace; csrf: string; openRun: (id: string) => void;
+export function Leads({ workspace, csrf, members, openRun }: {
+  workspace: Workspace; csrf: string; members: Member[]; openRun: (id: string) => void;
 }) {
-  const path = `/workspaces/${workspace.id}/leads`;
-  const [leads, setLeads] = useState<Lead[] | null>(null);
+  const root = `/workspaces/${workspace.id}`;
+  const path = `${root}/leads`;
+  const [filters, setFilters] = useState("");
+  const [page, setPage] = useState(1);
+  const [refresh, setRefresh] = useState(0);
+  const [results, setResults] = useState<{ query: string; data: LeadPage } | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [notice, setNotice] = useState("");
   const [funnel, setFunnel] = useState<Funnel | null>(null);
   const [view, setView] = useState<"list" | "board">("list");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const writable = workspace.role !== "Viewer";
+  const query = `${root}/lead-records?page=${page}${filters ? `&${filters}` : ""}`;
+  const data = results?.query === query ? results.data : null;
+  const leads = data?.records ?? [];
 
   useEffect(() => {
     const controller = new AbortController();
-    const load = () => Promise.all([
-      api<Lead[]>(path, { signal: controller.signal }),
-      api<Funnel>(`/workspaces/${workspace.id}/lead-funnel`, { signal: controller.signal }),
-    ]).then(([leads, funnel]) => { setLeads(leads); setFunnel(funnel); }).catch((failure) => {
-      if (!controller.signal.aborted) setError(String(failure.message ?? failure));
-    });
-    void load();
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const [data, counts] = await Promise.all([
+          api<LeadPage>(query, { signal: controller.signal }),
+          api<Funnel>(`${root}/lead-funnel`, { signal: controller.signal }),
+        ]);
+        if (controller.signal.aborted) return;
+        setResults({ query, data });
+        setFunnel(counts);
+        setLoadError("");
+        const lastPage = Math.max(1, Math.ceil(data.total / data.page_size));
+        if (page > lastPage) setPage(lastPage);
+      } catch (failure) {
+        if (!controller.signal.aborted) setLoadError(failure instanceof Error ? failure.message : "Could not load lead records.");
+      } finally { pending = false; }
+    };
+    const initial = window.setTimeout(load, 200);
     const timer = window.setInterval(load, 4000);
-    return () => { controller.abort(); window.clearInterval(timer); };
-  }, [path, workspace.id]);
+    return () => { controller.abort(); window.clearTimeout(initial); window.clearInterval(timer); };
+  }, [query, root, page, refresh]);
+
+  function updateFilters(form: HTMLFormElement) {
+    const params = new URLSearchParams();
+    for (const [key, value] of new FormData(form)) if (typeof value === "string" && value.trim()) params.set(key, value.trim());
+    setFilters(params.toString());
+    setPage(1);
+    setLoadError("");
+  }
+
+  async function exportCsv() {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/v1${root}/lead-records/export?${filters}`, { cache: "no-store" });
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.detail ?? "Could not export leads.");
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "novapryx-leads.csv";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice("CSV download started.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not export leads.");
+    } finally { setBusy(false); }
+  }
 
   async function write(endpoint: string, body?: object) {
     setBusy(true);
     setError("");
     try {
       await api(endpoint, { method: "POST", csrf, body });
-      setLeads(await api<Lead[]>(path));
+      setRefresh((current) => current + 1);
+      setNotice(endpoint.endsWith("opt-out") ? "Email opt-out recorded." : "Lead intake queued.");
       return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The request failed.");
@@ -132,6 +187,7 @@ export function Leads({ workspace, csrf, openRun }: {
   function leadCard(lead: Lead) {
     return <li key={lead.id} className="member">
       <div><strong>{lead.name} · {lead.company}</strong><p>{lead.email}</p>
+        <p>{statusLabel(lead.status)} · Owner: {members.find((member) => member.id === lead.owner_id)?.email ?? lead.owner_id}</p>
         <p>{lead.score === null ? lead.score_band : `${lead.score}/100 · ${lead.score_band}`} · {lead.consent ? "Email consent recorded" : "Email suppressed"}</p>
         {lead.score !== null && <p>Budget {lead.evidence.budget ? 25 : 0} · Timing {lead.evidence.timing ? 20 : 0} · Fit {lead.evidence.fit ? 40 : 0} · Requirements {lead.evidence.specificity ? 15 : 0}</p>}
         {lead.follow_up_at && <p>Next follow-up {new Date(lead.follow_up_at).toLocaleDateString()}</p>}
@@ -144,6 +200,7 @@ export function Leads({ workspace, csrf, openRun }: {
 
   return <>
     {error && <p role="alert" className="error">{error}</p>}
+    {notice && <p role="status" className="feedback">{notice}</p>}
     {funnel && <section className="panel">
       <h2>Lead funnel</h2>
       <dl className="lead-funnel">
@@ -183,13 +240,32 @@ export function Leads({ workspace, csrf, openRun }: {
     </section>}
     <section className="panel">
       <h2>Lead records</h2>
+      <form className="provider-fields" onChange={(event) => updateFilters(event.currentTarget)} onSubmit={(event) => event.preventDefault()} onReset={() => { setFilters(""); setPage(1); setLoadError(""); }}>
+        <label>Search leads<input type="search" name="q" maxLength={254} placeholder="Name, email, or company" /></label>
+        <label>Qualification score<select name="band"><option value="">All scores</option>
+          {["unscored", "cold", "warm", "hot"].map((band, index) => <option value={band} key={band}>{bands[index]}</option>)}
+        </select></label>
+        <label>Workflow status<select name="status"><option value="">All statuses</option>
+          {workflowStatuses.map((item) => <option value={item} key={item}>{statusLabel(item)}</option>)}
+        </select></label>
+        <label>Owner<select name="owner"><option value="">All owners</option>
+          {members.map((member) => <option key={member.id} value={member.id}>{member.email}</option>)}
+        </select></label>
+        <label>Email consent<select name="consent"><option value="">Any consent</option><option value="true">Opted in</option><option value="false">Suppressed</option></select></label>
+        <label>Created from (UTC)<input type="date" name="since" /></label>
+        <label>Created through (UTC)<input type="date" name="until" /></label>
+        <label>Sort by<select name="sort"><option value="">Newest first</option><option value="oldest">Oldest first</option><option value="score">Highest score</option><option value="name">Name A–Z</option></select></label>
+        <button type="reset">Reset filters</button>
+        <button type="button" disabled={busy || !data?.total} onClick={() => void exportCsv()}>Export matching CSV</button>
+      </form>
       <div className="inline">
         <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")}>List</button>
         <button type="button" aria-pressed={view === "board"} onClick={() => setView("board")}>Score board</button>
       </div>
-      {!leads && !error && <p role="status">Loading leads…</p>}
-      {leads?.length === 0 && <p>No leads yet.</p>}
-      {view === "list" ? <ul className="member-list">{leads?.map(leadCard)}</ul> : <div className="lead-board">
+      {loadError && <p className="error" role="alert">{loadError}</p>}
+      {!data && !loadError && <div role="status" className="loading-records">Loading leads…<span /><span /></div>}
+      {data?.total === 0 && <p>{filters ? "No leads match these filters." : "No leads yet. Leads appear here after intake."}</p>}
+      {leads.length > 0 && (view === "list" ? <ul className="member-list">{leads.map(leadCard)}</ul> : <div className="lead-board">
         {bands.map((group) => {
           const cards = leads?.filter((lead) => lead.score_band === group) ?? [];
           return <section key={group} className="lead-column">
@@ -197,7 +273,12 @@ export function Leads({ workspace, csrf, openRun }: {
             <ul className="member-list">{cards.map(leadCard)}</ul>
           </section>;
         })}
-      </div>}
+      </div>)}
+      {data && data.total > 0 && <nav className="inline" aria-label="Lead record pages">
+        <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+        <p role="status">Page {page} of {Math.ceil(data.total / data.page_size)} · {data.total} matching leads</p>
+        <button type="button" disabled={page * data.page_size >= data.total} onClick={() => setPage(page + 1)}>Next</button>
+      </nav>}
     </section>
     {(workspace.role === "Admin" || workspace.role === "Manager") && <LeadControls workspace={workspace} csrf={csrf} />}
   </>;

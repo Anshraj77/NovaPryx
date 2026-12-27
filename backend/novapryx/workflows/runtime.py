@@ -298,25 +298,35 @@ def deliver(engine: Engine, run: WorkflowRun, key: str) -> str:
         enabled = settings is None or (
             settings.email_enabled if key == "email" else settings.slack_enabled
         )
-        if not enabled or not delivery_authorized(run.workspace_id):
+        lead = find_lead(db, run, lock=True)
+        approval = load_approval(db, run.workspace_id, run.id)
+        reason = None
+        if not delivery_authorized(run.workspace_id):
+            reason = "This deployment does not authorize delivery for this workspace."
+        elif not enabled:
+            reason = "This delivery channel is disabled in workspace settings."
+        elif not lead.consent:
+            reason = "The lead has no current delivery consent."
+        elif not (
+            approval
+            and approval.status == "approved"
+            and approval.digest == snapshot_digest(approval.snapshot)
+            and action.digest == snapshot_digest(action.snapshot)
+            and (
+                key != "email"
+                or (
+                    approval.id == action.approval_id
+                    and approval.digest == action.digest
+                    and action.snapshot["recipient"] == lead.email
+                )
+            )
+        ):
+            reason = "The queued action does not match a current human approval."
+        if reason:
             action.status = "blocked"
             action.finished_at = datetime.now(UTC)
-            audit(db, run, f"{key}_blocked", outbox=action.id)
+            audit(db, run, f"{key}_blocked", outbox=action.id, note=reason)
             return action.status
-        if key == "email":
-            lead = find_lead(db, run, lock=True)
-            approval = db.get(WorkflowApproval, (run.workspace_id, action.approval_id))
-            if not (
-                lead.consent
-                and approval
-                and approval.status == "approved"
-                and approval.digest == action.digest == snapshot_digest(action.snapshot)
-                and action.snapshot["recipient"] == lead.email
-            ):
-                action.status = "blocked"
-                action.finished_at = datetime.now(UTC)
-                audit(db, run, "email_blocked", outbox=action.id)
-                return action.status
         action.status = "dispatching"
         action_id, snapshot = action.id, action.snapshot
     result = smtp(snapshot) if key == "email" else slack(snapshot)
@@ -326,7 +336,12 @@ def deliver(engine: Engine, run: WorkflowRun, key: str) -> str:
             raise RuntimeError("Delivery record disappeared.")
         action.status = result
         action.finished_at = datetime.now(UTC)
-        audit(db, run, f"{key}_{result}", outbox=action.id)
+        note = {
+            "blocked": "The destination or sender is missing or differs from the queued action.",
+            "failed": "The provider rejected the request. Check settings before a new delivery.",
+            "needs_review": "Provider acceptance is uncertain. Reconcile before sending again.",
+        }.get(result)
+        audit(db, run, f"{key}_{result}", outbox=action.id, note=note)
     return result
 
 
@@ -446,15 +461,17 @@ def process(engine: Engine, workspace_id: UUID, run_id: UUID) -> None:
                 graph.invoke({"run_id": str(run_id)}, config, durability="sync")
             paused = bool(graph.get_state(config).interrupts)
         outcome = None
-        if run.workflow == "lead-qualification":
+        if (
+            run.workflow == "lead-qualification"
+            and not paused
+            and approval
+            and approval.status == "approved"
+        ):
             notified = deliver(engine, run, "slack")
-            if not paused and approval and approval.status == "approved":
-                sent = deliver(engine, run, "email")
-                outcome = (
-                    "completed"
-                    if sent == notified == "applied"
-                    else (
-                        "needs_review" if "needs_review" in (sent, notified) else "delivery_issue"
-                    )
-                )
+            sent = deliver(engine, run, "email")
+            outcome = (
+                "completed"
+                if sent == notified == "applied"
+                else ("needs_review" if "needs_review" in (sent, notified) else "delivery_issue")
+            )
         reconcile(engine, workspace_id, run_id, paused, outcome)

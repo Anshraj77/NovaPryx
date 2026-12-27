@@ -15,7 +15,7 @@ type Trace = {
   first_token_ms: number | null; latency_ms: number | null;
   input_tokens: number | null; output_tokens: number | null; estimated_cost_usd: string | null;
 };
-type Check = { status: string; message: string; model_count: number | null };
+type Check = { status: string; message: string; model_count: number | null; models?: Model[] | null };
 
 const names: Record<Kind, string> = { ollama: "Ollama", openai: "OpenAI" };
 const kinds = ["ollama", "openai"] as const;
@@ -87,7 +87,7 @@ export function Providers({ workspace, csrf }: { workspace: Workspace; csrf: str
       const check = await api<Check>(`${root}/providers/${provider}/test`, { method: "POST", csrf });
       setChecks((current) => ({ ...current, [provider]: check }));
       if (check.status === "Connected") {
-        const entries = await api<Model[]>(`${root}/providers/${provider}/models`);
+        const entries = check.models ?? await api<Model[]>(`${root}/providers/${provider}/models`);
         setModels((current) => ({ ...current, [provider]: entries }));
         setActive(provider);
       } else {

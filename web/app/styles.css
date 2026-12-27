@@ -230,6 +230,9 @@ button[aria-pressed="true"] { border-color: var(--accent); color: #ddd7ff; }
 .case-detail-meta { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
 .case-detail-meta .badge { color: var(--case-color, var(--text)); }
 .support-empty { border-style: dashed; padding-block: 2rem; text-align: center; }
+.loading-records { display: grid; gap: .65rem; color: var(--muted); }
+.loading-records span { min-block-size: 2.5rem; border-radius: var(--radius); background: var(--raised); }
+.loading-records span:last-child { inline-size: 72%; }
 @media (prefers-reduced-motion: no-preference) {
   button, input, select, textarea { transition: border-color 140ms ease, background-color 140ms ease; }
   .menu-icon span { transition: transform 140ms ease, opacity 140ms ease; }

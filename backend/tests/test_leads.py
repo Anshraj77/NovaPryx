@@ -50,7 +50,13 @@ def test_lead_delivery(
         return "applied"
 
     monkeypatch.setattr("novapryx.workflows.runtime.smtp", send)
-    monkeypatch.setattr("novapryx.workflows.runtime.slack", lambda _: "applied")
+    notifications = []
+
+    def notify(snapshot):
+        notifications.append(snapshot)
+        return "applied"
+
+    monkeypatch.setattr("novapryx.workflows.runtime.slack", notify)
     app = build_app(lead_engine, Settings(ORIGIN))
     with TestClient(app, base_url=ORIGIN) as author, TestClient(app, base_url=ORIGIN) as reviewer:
         _, email = account(lead_engine)
@@ -92,7 +98,23 @@ def test_lead_delivery(
         detail_url = f"{root}/workflow-runs/{run}"
         pending = reviewer.get(detail_url).json()
         assert pending["run"]["status"] == "waiting_approval"
+        assert not notifications and not observed
         assert author.get(f"{root}/leads").json()[0]["score"] == 65
+        filters = {"q": "fixture", "band": "warm", "owner": str(reviewer_id), "consent": "true"}
+        records = reviewer.get(f"{root}/lead-records", params=filters)
+        assert records.status_code == 200, records.text
+        assert records.json()["records"][0]["status"] == "waiting_approval"
+        assert records.json()["total"] == 1
+        assert (
+            reviewer.get(f"{root}/lead-records", params={**filters, "page": 2}).json()["records"]
+            == []
+        )
+        assert reviewer.get(f"{root}/lead-records", params={"q": "%"}).json()["total"] == 0
+        export = reviewer.get(f"{root}/lead-records/export", params=filters)
+        assert export.status_code == 200 and "Test Lead,lead@example.org,Fixture,65" in export.text
+        monitor = reviewer.get(f"{root}/workflow-monitor").json()
+        assert monitor["totals"] == {"waiting_approval": 1}
+        assert any(event["run_id"] == str(run) for event in monitor["events"])
         approval = pending["approval"]
         assert approval["snapshot"]["recipient"] == payload["email"]
         if mode == "send":
@@ -162,6 +184,7 @@ def test_lead_delivery(
         final = reviewer.get(detail_url).json()
         assert final["run"]["status"] == status
         assert len(observed) == calls
+        assert len(notifications) == (0 if mode in {"opt-out", "deployment-disabled"} else 1)
         if observed:
             assert observed[0] == approval["snapshot"]
         funnel = reviewer.get(f"{root}/lead-funnel").json()

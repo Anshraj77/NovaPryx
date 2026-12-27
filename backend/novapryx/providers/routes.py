@@ -51,6 +51,7 @@ class ConnectionCheck(BaseModel):
     status: str
     message: str
     model_count: int | None = None
+    models: list[ModelInfo] | None = None
 
 
 @router.get("/providers/{kind}")
@@ -108,6 +109,7 @@ def test_connection(
         status="Connected",
         message="Provider answered the model list request.",
         model_count=len(entries),
+        models=entries,
     )
 
 

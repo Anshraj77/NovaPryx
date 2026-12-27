@@ -7,6 +7,7 @@ type Run = { id: string; status: string; created_by: string; created_at: string;
 type Approval = { id: string; status: string; digest: string; snapshot: Record<string, string>; revision: number; edited_by: string | null };
 type Audit = { id: string; event: string; note: string | null; created_at: string };
 type Detail = { run: Run; approval: Approval | null; events: Audit[] };
+type Monitor = { totals: Record<string, number>; events: (Audit & { run_id: string })[] };
 
 const labels: Record<string, string> = {
   delivery_issue: "Delivery issue", needs_review: "Needs review",
@@ -14,7 +15,7 @@ const labels: Record<string, string> = {
   lead_draft_revised: "Follow-up draft revised",
   email_applied: "Accepted by SMTP", email_blocked: "Email blocked",
   email_failed: "Email rejected", email_needs_review: "Email needs review",
-  slack_applied: "Slack accepted", slack_blocked: "Slack not configured",
+  slack_applied: "Slack accepted", slack_blocked: "Slack blocked",
   slack_failed: "Slack rejected", slack_needs_review: "Slack needs review",
   queued: "Queued", waiting_approval: "Waiting for approval", rejected: "Rejected",
   completed: "Published", failed: "Failed", pending: "Pending",
@@ -34,10 +35,22 @@ export function Workflows({ workspace, csrf, actor, initialRun }: {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [monitor, setMonitor] = useState<Monitor | null>(null);
+  const [monitorError, setMonitorError] = useState("");
   const selected = chosen || runs?.[0]?.id;
   const current = detail?.run.id === selected ? detail : null;
   const approval = current?.approval;
   const canReview = workspace.role === "Admin" || workspace.role === "Manager";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = () => api<Monitor>(`${root}/workflow-monitor`, { signal: controller.signal })
+      .then((data) => { setMonitor(data); setMonitorError(""); })
+      .catch((failure) => { if (!controller.signal.aborted) setMonitorError(reason(failure)); });
+    void refresh();
+    const timer = window.setInterval(refresh, 5000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [root]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -129,6 +142,21 @@ export function Workflows({ workspace, csrf, actor, initialRun }: {
   }
 
   return <>
+    <section className="panel">
+      <h2>Execution monitoring</h2>
+      {monitorError && <p role="alert" className="error">{monitorError}</p>}
+      {!monitor && !monitorError && <div role="status" className="loading-records">Loading execution history…<span /><span /></div>}
+      {monitor && <>
+        {Object.keys(monitor.totals).length ? <dl className="lead-funnel">{Object.entries(monitor.totals).sort().map(([status, total]) =>
+          <div key={status}><dt>{status === "completed" ? "Completed" : labels[status] ?? status}</dt><dd>{total}</dd></div>)}</dl> : <p>No workflow executions yet.</p>}
+        {monitor.events.length > 0 && <details><summary>Latest audit events</summary>
+          <ol>{monitor.events.map((event) => <li key={event.id} className="member">
+            <div><strong>{labels[event.event] ?? event.event}</strong><p>{new Date(event.created_at).toLocaleString()}</p></div>
+            <button type="button" onClick={() => setChosen(event.run_id)}>View execution</button>
+          </li>)}</ol>
+        </details>}
+      </>}
+    </section>
     {error && <p className="error" role="alert">{error}</p>}
     {workspace.role !== "Viewer" && <section className="panel">
       <h2>Submit a workspace note</h2>

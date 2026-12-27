@@ -351,7 +351,7 @@ export function WorkspaceApp() {
         {workspace && section === "providers" && <Providers key={workspace.id} workspace={workspace} csrf={session.csrf_token} />}
         {workspace && section === "support" && <Support key={workspace.id} workspace={workspace} csrf={session.csrf_token} actor={session.id} />}
         {workspace && section === "workflows" && <Workflows key={workspace.id} workspace={workspace} csrf={session.csrf_token} actor={session.id} initialRun={leadRun?.workspaceId === workspace.id ? leadRun.id : ""} />}
-        {workspace && section === "leads" && <Leads key={workspace.id} workspace={workspace} csrf={session.csrf_token} openRun={(id) => { setLeadRun({ workspaceId: workspace.id, id }); setSection("workflows"); }} />}
+        {workspace && section === "leads" && <Leads key={workspace.id} workspace={workspace} csrf={session.csrf_token} members={currentMembers?.rows ?? []} openRun={(id) => { setLeadRun({ workspaceId: workspace.id, id }); setSection("workflows"); }} />}
         {workspace && section === "team" && <section className="panel" aria-labelledby="team-heading">
           <h2 id="team-heading">Team</h2>
           {!currentMembers && <p role="status">Loading team…</p>}

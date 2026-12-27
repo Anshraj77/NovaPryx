@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from novapryx.access import Auth, Db, workspace_scope
 from novapryx.identity import lock_workspace
@@ -64,6 +64,41 @@ class Detail(BaseModel):
     run: RunView
     approval: ApprovalView | None
     events: list[AuditView]
+
+
+class MonitorEvent(AuditView):
+    run_id: UUID
+
+
+class WorkflowMonitor(BaseModel):
+    totals: dict[str, int]
+    events: list[MonitorEvent]
+
+
+@router.get("/workflow-monitor")
+def workflow_monitor(workspace_id: UUID, db: Db, auth: Auth) -> WorkflowMonitor:
+    workspace_scope(db, workspace_id, auth[0].id)
+    totals = {
+        status: count
+        for status, count in db.execute(
+            select(WorkflowRun.status, func.count())
+            .where(
+                WorkflowRun.workspace_id == workspace_id,
+            )
+            .group_by(WorkflowRun.status)
+        )
+    }
+    events = db.scalars(
+        select(WorkflowAuditEvent)
+        .where(
+            WorkflowAuditEvent.workspace_id == workspace_id,
+        )
+        .order_by(WorkflowAuditEvent.created_at.desc(), WorkflowAuditEvent.id.desc())
+        .limit(20)
+    )
+    return WorkflowMonitor(
+        totals=totals, events=[MonitorEvent.model_validate(event) for event in events]
+    )
 
 
 def authorize_writer(db: Db, workspace_id: UUID, actor: UUID, roles: set[Role]) -> None:

@@ -45,9 +45,13 @@ Use the exact browser origin in `NOVAPRYX_ORIGIN`, with HTTPS and no trailing sl
 
 ### Compact hosted Ollama
 
-To run model-assisted Support cases on Render, deploy `infra/ollama` as a separate Docker web service. Set its health check to `/health/ready`. The image installs `smollm2:135m-instruct-q4_0`. The relay accepts only this model for bounded, non-streaming case classification and requires a bearer token for model requests.
+To run model-assisted Support cases on Render, deploy `infra/ollama` as a separate Docker web service. Set its health check to `/health/ready`. The image installs `smollm2:135m-instruct-q4_0`. The relay accepts only this model for bounded chat and case classification and requires a bearer token for model requests.
 
 Generate a random deployment token and set it as `NOVAPRYX_MODEL_TOKEN` on the model service. Set the same value as `NOVAPRYX_HOSTED_OLLAMA_TOKEN` on the NovaPryx API, along with its public HTTPS service origin in `NOVAPRYX_OLLAMA_ORIGIN`. Enable Ollama in the workspace's **Providers** settings. Free Render services share monthly instance hours and can sleep, so Support puts unavailable model requests in its review queue.
+
+The hosted relay serves the compact model with a 32-token output limit. It supports model discovery, streamed chat, and structured support calls. Use **Providers → Test connection** to discover models, then run a short stream test. OpenAI is optional. Configure its key in the workspace after setting a stable server-side `NOVAPRYX_CREDENTIAL_KEY`. The stream can fall back before output begins, and each attempt records its own latency and available token usage.
+
+The Render portfolio deployment deliberately disables external delivery. On an authorized delivery deployment, configure `NOVAPRYX_DELIVERY_WORKSPACE`, the Slack channel and token, and the SMTP sender and credentials. Both channels require approval by an eligible second person, current lead consent, and workspace authorization. Test with the isolated transport fixtures in `backend/tests/test_leads.py` and `test_smtp_transport.py`. Check **Workflows** for the reason a send was blocked. When provider acceptance is uncertain, use the recorded evidence to reconcile the outcome before attempting any resend.
 
 ## Deploy the frontend
 

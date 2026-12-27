@@ -50,6 +50,7 @@ jobs:
           NEXT_TELEMETRY_DISABLED: '1'
         run: |
           npm ci
+          npm test
           npm run lint
           npm run typecheck
           npm run build

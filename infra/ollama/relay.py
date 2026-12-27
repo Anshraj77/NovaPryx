@@ -36,6 +36,31 @@ class Relay(BaseHTTPRequestHandler):
         with urlopen(request, timeout=timeout) as reply:
             return reply.read(131072)
 
+    def stream_chat(self, body):
+        request = Request(UPSTREAM + "/api/chat", data=body, headers={"Content-Type": "application/json"})
+        try:
+            reply = urlopen(request, timeout=25)
+        except OSError:
+            return self.error(503, "model_unavailable")
+        with reply:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Cache-Control", "no-store, no-transform")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            try:
+                remaining = 131072
+                while remaining > 0:
+                    line = reply.readline(min(remaining, 16384))
+                    if not line or not line.endswith(b"\n"):
+                        break
+                    self.wfile.write(line)
+                    self.wfile.flush()
+                    remaining -= len(line)
+            except OSError:
+                # A truncated stream closes without a completion event.
+                return
+
     def do_GET(self):
         if self.path == "/health/ready":
             try:
@@ -69,24 +94,29 @@ class Relay(BaseHTTPRequestHandler):
             if self.path == "/api/show":
                 body = {"model": MODEL, "name": MODEL}
             else:
-                if payload.get("stream") or payload.get("tools"):
-                    return self.error(400, "structured_case_requests_only")
+                if payload.get("tools"):
+                    return self.error(400, "tools_not_supported")
                 limit = payload.get("options", {}).get("num_predict", 32)
                 body = {
                     "model": MODEL,
                     "messages": payload["messages"],
-                    "format": payload.get("format", "json"),
-                    "stream": False,
+                    "stream": payload.get("stream") is True,
                     "keep_alive": "3m",
                     "options": {"num_ctx": 1024, "num_predict": max(1, min(32, int(limit))),
                                 "temperature": 0},
                 }
+                if "format" in payload:
+                    body["format"] = payload["format"]
         except (ValueError, KeyError, TypeError, AttributeError):
             return self.error(400, "invalid_request")
         if not INFERENCE.acquire(blocking=False):
             return self.error(503, "model_busy")
         try:
-            self.respond(200, self.upstream(self.path, json.dumps(body).encode()))
+            encoded = json.dumps(body).encode()
+            if body.get("stream"):
+                self.stream_chat(encoded)
+            else:
+                self.respond(200, self.upstream(self.path, encoded))
         except (URLError, OSError):
             self.error(503, "model_unavailable")
         finally:

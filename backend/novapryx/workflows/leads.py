@@ -1,12 +1,13 @@
 import csv
 import hmac
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from os import environ
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -16,7 +17,7 @@ from pydantic import (
     ValidationError,
     computed_field,
 )
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 
 from novapryx.access import Auth, Db, workspace_scope
 from novapryx.db import set_workspace
@@ -99,6 +100,28 @@ class LeadView(BaseModel):
     @property
     def score_band(self) -> Literal["Awaiting score", "Cold", "Warm", "Hot"]:
         return classify_score(self.score)
+
+
+class LeadRecord(LeadView):
+    status: str
+
+
+class LeadFilters(BaseModel):
+    q: str = Field(default="", max_length=254)
+    band: Literal["unscored", "cold", "warm", "hot"] | None = None
+    status: str | None = Field(default=None, max_length=24)
+    owner: UUID | None = None
+    consent: bool | None = None
+    since: date | None = None
+    until: date | None = None
+    sort: Literal["newest", "oldest", "score", "name"] = "newest"
+    page: int = Field(default=1, ge=1, le=100000)
+
+
+class LeadPage(BaseModel):
+    records: list[LeadRecord]
+    total: int
+    page_size: int
 
 
 class Assignment(BaseModel):
@@ -276,6 +299,138 @@ def leads(workspace_id: UUID, db: Db, auth: Auth) -> list[LeadView]:
             view.follow_up_at = sent_at + timedelta(days=3)
         result.append(view)
     return result
+
+
+def lead_records_query(workspace_id: UUID, filters: LeadFilters) -> Select[Lead, str]:
+    query = (
+        select(Lead, WorkflowRun.status)
+        .join(
+            WorkflowRun,
+            and_(Lead.workspace_id == WorkflowRun.workspace_id, Lead.run_id == WorkflowRun.id),
+        )
+        .where(Lead.workspace_id == workspace_id)
+    )
+    if term := filters.q.strip():
+        query = query.where(
+            or_(
+                *(
+                    field.icontains(term, autoescape=True)
+                    for field in (Lead.name, Lead.email, Lead.company)
+                )
+            )
+        )
+    if filters.band:
+        query = query.where(
+            {
+                "unscored": Lead.score.is_(None),
+                "cold": Lead.score < 50,
+                "warm": Lead.score.between(50, 74),
+                "hot": Lead.score >= 75,
+            }[filters.band]
+        )
+    if filters.status:
+        query = query.where(WorkflowRun.status == filters.status)
+    if filters.owner:
+        query = query.where(Lead.owner_id == filters.owner)
+    if filters.consent is not None:
+        query = query.where(Lead.consent.is_(filters.consent))
+    if filters.since and filters.until and filters.since > filters.until:
+        raise HTTPException(422, "The start date must precede the end date.")
+    if filters.since:
+        query = query.where(Lead.created_at >= datetime.combine(filters.since, time.min, UTC))
+    if filters.until:
+        query = query.where(Lead.created_at <= datetime.combine(filters.until, time.max, UTC))
+    return query
+
+
+def lead_order(filters: LeadFilters) -> ColumnElement[Any]:
+    ordering: dict[str, ColumnElement[Any]] = {
+        "newest": Lead.created_at.desc(),
+        "oldest": Lead.created_at.asc(),
+        "score": Lead.score.desc().nulls_last(),
+        "name": func.lower(Lead.name).asc(),
+    }
+    return ordering[filters.sort]
+
+
+@router.get("/lead-records")
+def lead_records(
+    workspace_id: UUID, db: Db, auth: Auth, filters: Annotated[LeadFilters, Query()]
+) -> LeadPage:
+    workspace_scope(db, workspace_id, auth[0].id)
+    query = lead_records_query(workspace_id, filters)
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    limit = 20
+    delivered = (
+        select(WorkflowOutbox.finished_at)
+        .where(
+            WorkflowOutbox.workspace_id == Lead.workspace_id,
+            WorkflowOutbox.run_id == Lead.run_id,
+            WorkflowOutbox.action_key == "email",
+            WorkflowOutbox.status == "applied",
+        )
+        .scalar_subquery()
+    )
+    rows = db.execute(
+        query.add_columns(delivered)
+        .order_by(lead_order(filters), Lead.id)
+        .offset((filters.page - 1) * limit)
+        .limit(limit)
+    )
+    records = []
+    for row, status, sent_at in rows:
+        record = LeadRecord(
+            **LeadView.model_validate(row).model_dump(exclude={"score_band"}), status=status
+        )
+        if sent_at and row.consent:
+            record.follow_up_at = sent_at + timedelta(days=3)
+        records.append(record)
+    return LeadPage(records=records, total=total, page_size=limit)
+
+
+def csv_cell(value: str) -> str:
+    return (
+        "'" + value
+        if value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n"))
+        else value
+    )
+
+
+@router.get("/lead-records/export")
+def export_lead_records(
+    workspace_id: UUID, db: Db, auth: Auth, filters: Annotated[LeadFilters, Query()]
+) -> Response:
+    workspace_scope(db, workspace_id, auth[0].id)
+    query = lead_records_query(workspace_id, filters).order_by(lead_order(filters), Lead.id)
+    rows = db.execute(query.limit(10001)).all()
+    if len(rows) > 10000:
+        raise HTTPException(422, "Narrow the filters to export at most 10,000 leads.")
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow(
+        ["Name", "Email", "Company", "Score", "Status", "Owner ID", "Consent", "Created at (UTC)"]
+    )
+    for lead, status in rows:
+        writer.writerow(
+            [
+                csv_cell(lead.name),
+                csv_cell(lead.email),
+                csv_cell(lead.company),
+                lead.score,
+                status,
+                lead.owner_id,
+                lead.consent,
+                lead.created_at.isoformat(),
+            ]
+        )
+    return Response(
+        output.getvalue(),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="novapryx-leads.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post("/leads", status_code=202)
