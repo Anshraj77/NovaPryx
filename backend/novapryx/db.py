@@ -59,7 +59,7 @@ class Settings:
                 or not ollama_token
                 or len(ollama_token) < 32
             ):
-                raise ValueError("Use a local Ollama endpoint or an authenticated Render origin")
+                raise ValueError("Use an approved local endpoint or an authenticated Render origin")
         else:
             ollama_token = None
         return cls(
