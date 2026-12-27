@@ -64,10 +64,36 @@ export function Support({ workspace, csrf, actor }: { workspace: Workspace; csrf
         setTotal(data.total);
         setPageSize(data.page_size);
         setCounts(data.counts);
+        setError("");
         setLoading(false);
       })
       .catch((failure: Error) => {
-        if (!controller.signal.aborted) { setError(failure.message); setLoading(false); }
+        if (controller.signal.aborted) return;
+        if (failure.message === "Not Found") {
+          api<SupportCase[]>(`${root}/cases`, { signal: controller.signal })
+            .then((rows) => {
+              const q = search.trim().toLowerCase();
+              const filtered = rows.filter((item) =>
+                (status === "all" || item.status === status)
+                && (source === "all" || item.source === source)
+                && `${item.title} ${item.details}`.toLowerCase().includes(q)
+              );
+              const statusCounts: Record<string, number> = { all: rows.length };
+              for (const row of rows) statusCounts[row.status] = (statusCounts[row.status] ?? 0) + 1;
+              setCounts(statusCounts);
+              setTotal(filtered.length);
+              setPageSize(25);
+              setCases(filtered.slice((page - 1) * 25, page * 25));
+              setError("");
+              setLoading(false);
+            })
+            .catch((inner: Error) => {
+              if (!controller.signal.aborted) { setError(inner.message); setLoading(false); }
+            });
+          return;
+        }
+        setError(failure.message);
+        setLoading(false);
       });
     return () => controller.abort();
   }, [root, page, status, source, search, refresh]);
