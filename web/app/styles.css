@@ -341,3 +341,30 @@ button:enabled:active { transform: scale(.98); }
 .palette-item-active, .palette-item:hover { background: var(--raised); border-color: var(--accent); }
 .palette-empty { padding: 1.25rem; text-align: center; }
 .palette-footer { padding: .55rem .85rem; border-top: 1px solid var(--border); text-align: right; }
+
+@keyframes fadeSlideIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes growBar {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes pulseGlow {
+  0%, 100% { box-shadow: 0 0 1.2rem #a198ff38, inset 0 1px 0 #efe9ffb3; }
+  50% { box-shadow: 0 0 2rem #a198ff6e, inset 0 1px 0 #efe9ffde; }
+}
+.panel, .assistant-message { animation: fadeSlideIn .28s cubic-bezier(.22, 1, .36, 1) both; }
+.palette-card { animation: fadeSlideIn .18s cubic-bezier(.22, 1, .36, 1) both; }
+.metric-bar-fill { transform-origin: left center; animation: growBar .45s cubic-bezier(.22, 1, .36, 1) both; }
+.brand-mark { animation: pulseGlow 4.5s ease-in-out infinite; }
+.kpi-grid > div { transition: transform .18s ease, border-color .18s ease; }
+.kpi-grid > div:hover { transform: translateY(-2px); border-color: var(--accent); }
+.auth-core { animation: pulseGlow 5s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .panel, .assistant-message, .palette-card, .metric-bar-fill, .brand-mark, .auth-core {
+    animation: none;
+  }
+  .kpi-grid > div, button, .panel { transition: none; }
+}

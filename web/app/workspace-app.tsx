@@ -410,7 +410,7 @@ export function WorkspaceApp() {
         {!workspace && <p>Create a workspace to start managing team access.</p>}
         {workspace && <WorkspaceNavigation className="inline desktop-sections" section={section} select={selectSection} />}
         {workspace && section === "overview" && <Overview key={workspace.id} workspace={workspace} openRun={(id) => { setLeadRun({ workspaceId: workspace.id, id }); setSection("workflows"); }} navigate={(next) => setSection(next)} />}
-        {workspace && section === "assistant" && <Assistant key={workspace.id} workspace={workspace} csrf={session.csrf_token} />}
+        {workspace && section === "assistant" && <Assistant key={workspace.id} workspace={workspace} csrf={session.csrf_token} navigate={(next) => setSection(next)} />}
         {workspace && section === "providers" && <Providers key={workspace.id} workspace={workspace} csrf={session.csrf_token} />}
         {workspace && section === "support" && <Support key={workspace.id} workspace={workspace} csrf={session.csrf_token} actor={session.id} />}
         {workspace && section === "workflows" && <Workflows key={workspace.id} workspace={workspace} csrf={session.csrf_token} actor={session.id} initialRun={leadRun?.workspaceId === workspace.id ? leadRun.id : ""} />}

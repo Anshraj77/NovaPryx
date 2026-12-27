@@ -32,23 +32,39 @@ type AssistantReply = {
   output_tokens: number | null;
 };
 
+type ThreadEntry = {
+  id: string;
+  question: string;
+  mode: AssistantMode;
+  reply: AssistantReply;
+};
+
 const presets: { mode: AssistantMode; label: string; prompt: string }[] = [
   { mode: "summarize_leads", label: "Summarize leads", prompt: "Summarize the leads in this workspace." },
-  { mode: "pipeline_analytics", label: "Analyze pipeline", prompt: "Analyze pipeline performance and conversion bottlenecks." },
+  { mode: "pipeline_analytics", label: "Analyze pipeline", prompt: "Analyze pipeline performance and conversion rates." },
   { mode: "workflow_recommendations", label: "Recommend workflows", prompt: "What workflow or approval actions should we take next?" },
   { mode: "explain_score", label: "Explain lead score", prompt: "Explain the score breakdown for the selected lead." },
   { mode: "draft_outreach", label: "Draft outreach", prompt: "Draft a polite follow-up outreach email for the selected lead." },
 ];
 
-export function Assistant({ workspace, csrf }: { workspace: Workspace; csrf: string }) {
+export function Assistant({
+  workspace,
+  csrf,
+  navigate,
+}: {
+  workspace: Workspace;
+  csrf: string;
+  navigate?: (section: "leads" | "workflows" | "providers") => void;
+}) {
   const [leads, setLeads] = useState<LeadOption[]>([]);
   const [mode, setMode] = useState<AssistantMode>("summarize_leads");
   const [leadId, setLeadId] = useState("");
+  const [providerChoice, setProviderChoice] = useState<"" | "openai" | "ollama">("");
   const [question, setQuestion] = useState("Summarize the leads in this workspace.");
-  const [reply, setReply] = useState<AssistantReply | null>(null);
+  const [thread, setThread] = useState<ThreadEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copiedId, setCopiedId] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,8 +78,17 @@ export function Assistant({ workspace, csrf }: { workspace: Workspace; csrf: str
     event.preventDefault();
     setBusy(true);
     setError("");
-    setCopied(false);
     try {
+      const history = thread.slice(-3).flatMap((entry) => [
+        { role: "user" as const, content: entry.question.slice(0, 600) },
+        { role: "assistant" as const, content: entry.reply.answer.slice(0, 600) },
+      ]);
+      const target =
+        providerChoice === "openai"
+          ? { provider: "openai", model: "gpt-4.1-mini" }
+          : providerChoice === "ollama"
+            ? { provider: "ollama", model: "smollm2:135m-instruct-q4_0" }
+            : null;
       const result = await api<AssistantReply>(`/workspaces/${workspace.id}/assistant/query`, {
         method: "POST",
         csrf,
@@ -71,9 +96,14 @@ export function Assistant({ workspace, csrf }: { workspace: Workspace; csrf: str
           mode,
           question,
           lead_id: leadId || null,
+          target,
+          history,
         },
       });
-      setReply(result);
+      setThread((prev) => [
+        ...prev,
+        { id: `${Date.now()}-${prev.length}`, question, mode, reply: result },
+      ]);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Assistant request failed.");
     } finally {
@@ -84,7 +114,14 @@ export function Assistant({ workspace, csrf }: { workspace: Workspace; csrf: str
   return (
     <>
       <section className="panel" aria-labelledby="assistant-heading">
-        <h2 id="assistant-heading">NovaPryx AI Assistant</h2>
+        <div className="overview-header">
+          <h2 id="assistant-heading">NovaPryx AI Assistant</h2>
+          {thread.length > 0 && (
+            <button type="button" onClick={() => setThread([])}>
+              Clear conversation
+            </button>
+          )}
+        </div>
         <p>
           Ask questions about workspace leads, scoring criteria, and workflow performance.
           Outreach drafts are never sent automatically and always require human approval.
@@ -131,6 +168,19 @@ export function Assistant({ workspace, csrf }: { workspace: Workspace; csrf: str
                 ))}
               </select>
             </label>
+            <label>
+              AI provider
+              <select
+                value={providerChoice}
+                onChange={(event) =>
+                  setProviderChoice(event.target.value as "" | "openai" | "ollama")
+                }
+              >
+                <option value="">Auto (Configured provider)</option>
+                <option value="openai">OpenAI (gpt-4.1-mini)</option>
+                <option value="ollama">Ollama (smollm2:135m)</option>
+              </select>
+            </label>
           </div>
           <label>
             Question or instruction
@@ -142,10 +192,15 @@ export function Assistant({ workspace, csrf }: { workspace: Workspace; csrf: str
               maxLength={800}
             />
           </label>
-          <div>
+          <div className="inline">
             <button className="primary" disabled={busy}>
               {busy ? "Analyzing…" : "Ask assistant"}
             </button>
+            {navigate && (
+              <button type="button" onClick={() => navigate("providers")}>
+                Configure AI providers
+              </button>
+            )}
           </div>
         </form>
         {error && (
@@ -155,40 +210,47 @@ export function Assistant({ workspace, csrf }: { workspace: Workspace; csrf: str
         )}
       </section>
 
-      {reply && (
-        <section className="panel" aria-live="polite">
+      {thread.map((entry) => (
+        <section key={entry.id} className="panel assistant-message" aria-live="polite">
           <div className="overview-header">
-            <h2>Assistant response</h2>
+            <strong>You: {entry.question}</strong>
             <span className="badge">
-              {reply.source === "ai_provider"
-                ? `AI · ${reply.provider}/${reply.model}`
+              {entry.reply.source === "ai_provider"
+                ? `AI · ${entry.reply.provider}/${entry.reply.model}`
                 : "Grounded workspace analytics"}
             </span>
           </div>
-          {reply.notice && <p className={reply.injection_flagged ? "error" : ""}>{reply.notice}</p>}
-          <pre className="provider-result">{reply.answer}</pre>
+          {entry.reply.notice && (
+            <p className={entry.reply.injection_flagged ? "error" : ""}>{entry.reply.notice}</p>
+          )}
+          <pre className="provider-result">{entry.reply.answer}</pre>
           <div className="inline">
-            {reply.latency_ms !== null && <small>Latency: {reply.latency_ms} ms</small>}
-            {reply.input_tokens !== null && (
+            {entry.reply.latency_ms !== null && <small>Latency: {entry.reply.latency_ms} ms</small>}
+            {entry.reply.input_tokens !== null && (
               <small>
-                Tokens: {reply.input_tokens} in / {reply.output_tokens ?? 0} out
+                Tokens: {entry.reply.input_tokens} in / {entry.reply.output_tokens ?? 0} out
               </small>
             )}
-            {reply.requires_human_approval && (
+            {entry.reply.requires_human_approval && (
               <small>Human approval required before any external delivery.</small>
             )}
             <button
               type="button"
               onClick={() => {
-                void navigator.clipboard.writeText(reply.answer);
-                setCopied(true);
+                void navigator.clipboard.writeText(entry.reply.answer);
+                setCopiedId(entry.id);
               }}
             >
-              {copied ? "Copied" : "Copy response"}
+              {copiedId === entry.id ? "Copied" : "Copy response"}
             </button>
+            {navigate && (
+              <button type="button" onClick={() => navigate("workflows")}>
+                Open Workflows
+              </button>
+            )}
           </div>
         </section>
-      )}
+      ))}
     </>
   );
 }
