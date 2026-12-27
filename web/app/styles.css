@@ -168,7 +168,10 @@ button[aria-pressed="true"] { border-color: var(--accent); color: #ddd7ff; }
   .inline, .member-actions, .account-bar, .page-title { flex-wrap: wrap; }
   .inline:has(input[type="checkbox"]) { flex-wrap: nowrap; }
   .member { align-items: flex-start; flex-direction: column; }
+  .member-actions .inline { flex-wrap: nowrap; }
+  .member-actions select { inline-size: auto; }
   .workspace-choice span { overflow: visible; }
+  .workspace-choice small { flex: none; }
   .invite-form { grid-template-columns: minmax(0, 1fr) minmax(7rem, 10rem); }
   .invite-form button { grid-column: 1 / -1; justify-self: start; }
   .support-list { max-block-size: min(22rem, 55svh); }
