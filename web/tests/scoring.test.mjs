@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { factors, scoreLead, selectLead } from "../app/demo/scoring.mjs";
+import { buildDemoDataset, DEMO_WORKSPACES } from "../app/demo/dataset.mjs";
 
 for (const [evidence, score, band] of [
   [[], 0, "Cold"], [["fit"], 40, "Cold"], [["fit", "budget"], 65, "Warm"],
@@ -22,4 +23,12 @@ test("switching examples synchronizes evidence, score and preview", () => {
     assert.ok(result.preview.startsWith(`Hi ${first},`));
     assert.equal(result.score, expected);
   }
+});
+
+test("demo dataset generates 5000 records across 6 workspaces", () => {
+  const { leads, problems, workflows } = buildDemoDataset();
+  assert.equal(DEMO_WORKSPACES.length, 6);
+  assert.equal(leads.length, 2500);
+  assert.equal(problems.length, 1500);
+  assert.equal(workflows.length, 1000);
 });
