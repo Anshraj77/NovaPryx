@@ -94,6 +94,7 @@ export function WorkspaceApp() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const menuToggle = useRef<HTMLButtonElement>(null);
   const mainContent = useRef<HTMLElement>(null);
+  const deleteInputRef = useRef<HTMLInputElement>(null);
 
   const workspace = session?.workspaces.find((item) => item.id === selection)
     ?? session?.workspaces[0];
@@ -111,6 +112,15 @@ export function WorkspaceApp() {
     if (next === "workflows") setLeadRun(null);
     setSection(next);
     closeMenuAfterSelection();
+  }
+
+  function openDeleteWorkspace() {
+    setSection("team");
+    if (menuOpen) setMenuOpen(false);
+    window.setTimeout(() => {
+      deleteInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      deleteInputRef.current?.focus();
+    }, 60);
   }
 
   function selectWorkspace(id: string) {
@@ -363,7 +373,7 @@ export function WorkspaceApp() {
           id: "action-delete-ws",
           label: `Remove workspace (${workspace.name})`,
           hint: "Team / Danger zone",
-          action: () => selectSection("team"),
+          action: openDeleteWorkspace,
         }]
       : []),
     ...(session.workspaces.length > 1
@@ -405,7 +415,7 @@ export function WorkspaceApp() {
           type="button"
           className="quiet"
           style={{ marginTop: ".6rem", width: "100%" }}
-          onClick={() => selectSection("team")}
+          onClick={openDeleteWorkspace}
         >
           Remove workspace…
         </button>}
@@ -498,7 +508,7 @@ export function WorkspaceApp() {
             });
           }}>
             <label>Type <strong>{workspace.name}</strong> to confirm
-              <input value={deleteConfirm} onChange={(event) => setDeleteConfirm(event.target.value)} required />
+              <input ref={deleteInputRef} value={deleteConfirm} onChange={(event) => setDeleteConfirm(event.target.value)} required />
             </label>
             <button className="quiet" disabled={busy || deleteConfirm.trim() !== workspace.name}>
               Delete workspace

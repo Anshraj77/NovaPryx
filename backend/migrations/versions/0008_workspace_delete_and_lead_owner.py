@@ -2,7 +2,7 @@
 
 from alembic import op
 
-revision = "0008_workspace_delete_and_lead_owner"
+revision = "0008_workspace_delete"
 down_revision = "0007_support_cases"
 branch_labels = None
 depends_on = None
