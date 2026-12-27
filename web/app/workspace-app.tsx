@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, api, type Member, type Role, roles, type Session, type Workspace } from "./api-client";
 import { Providers } from "./providers";
 import { Workflows } from "./workflows";
@@ -10,6 +10,24 @@ import { Support } from "./support";
 
 type MemberList = { workspaceId: string; rows: Member[]; error?: string; more?: boolean };
 type Invitation = { token: string; expires_at: string };
+
+const workspaceSections = [
+  { id: "team", label: "Team" },
+  { id: "providers", label: "Providers" },
+  { id: "workflows", label: "Workflows" },
+  { id: "leads", label: "Leads" },
+  { id: "support", label: "Support" },
+] as const;
+type WorkspaceSection = (typeof workspaceSections)[number]["id"];
+
+function WorkspaceNavigation({ className, section, select }: {
+  className: string; section: WorkspaceSection; select: (section: WorkspaceSection) => void;
+}) {
+  return <nav aria-label="Workspace settings" className={className}>
+    {workspaceSections.map(({ id, label }) => <button key={id} type="button"
+      aria-pressed={section === id} onClick={() => select(id)}>{label}</button>)}
+  </nav>;
+}
 
 function formData(event: FormEvent<HTMLFormElement>) {
   event.preventDefault();
@@ -57,14 +75,48 @@ export function WorkspaceApp() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [section, setSection] = useState<"team" | "providers" | "workflows" | "leads" | "support">("team");
+  const [section, setSection] = useState<WorkspaceSection>("team");
   const [leadRun, setLeadRun] = useState<{ workspaceId: string; id: string } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggle = useRef<HTMLButtonElement>(null);
+  const mainContent = useRef<HTMLElement>(null);
 
   const workspace = session?.workspaces.find((item) => item.id === selection)
     ?? session?.workspaces[0];
   const workspaceId = workspace?.id;
   const currentMembers = members?.workspaceId === workspaceId ? members : null;
   const acceptingInvitation = Boolean(invitationToken);
+
+  function closeMenuAfterSelection() {
+    if (!menuOpen) return;
+    setMenuOpen(false);
+    requestAnimationFrame(() => mainContent.current?.focus());
+  }
+
+  function selectSection(next: WorkspaceSection) {
+    if (next === "workflows") setLeadRun(null);
+    setSection(next);
+    closeMenuAfterSelection();
+  }
+
+  function selectWorkspace(id: string) {
+    setSelection(id);
+    setInvitation(null);
+    setError("");
+    setStatus("");
+    closeMenuAfterSelection();
+  }
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.key !== "Escape" || !menuToggle.current?.getClientRects().length) return;
+      setMenuOpen(false);
+      menuToggle.current.focus();
+    }
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [menuOpen]);
 
   useEffect(() => {
     const token = new URLSearchParams(window.location.hash.slice(1)).get("invite");
@@ -155,6 +207,7 @@ export function WorkspaceApp() {
       setInvitation(null);
       form.reset();
       setStatus("Workspace created.");
+      closeMenuAfterSelection();
     });
   }
 
@@ -210,6 +263,7 @@ export function WorkspaceApp() {
       setSession(null);
       setMembers(null);
       setInvitation(null);
+      setMenuOpen(false);
     });
   }
 
@@ -242,23 +296,32 @@ export function WorkspaceApp() {
 
   return <div className="workspace-shell">
     <aside className="sidebar">
-      <Brand />
-      <nav aria-label="Workspaces">
-        <h2>Workspaces</h2>
-        {session.workspaces.map((item) => <button
-          key={item.id} type="button" className="workspace-choice"
-          aria-current={item.id === workspaceId ? "page" : undefined}
-          disabled={busy}
-          onClick={() => { setSelection(item.id); setInvitation(null); setError(""); setStatus(""); }}>
-          <span>{item.name}</span><small>{item.role}</small>
-        </button>)}
-      </nav>
-      <form className="stack workspace-form" onSubmit={addWorkspace}>
-        <label>Workspace name<input name="name" required maxLength={80} /></label>
-        <button type="submit" disabled={busy}>Create workspace</button>
-      </form>
+      <div className="sidebar-header">
+        <Brand />
+        <button className="menu-toggle" type="button" ref={menuToggle}
+          aria-label="Navigation menu" aria-expanded={menuOpen} aria-controls="workspace-navigation"
+          onClick={() => setMenuOpen((open) => !open)}>
+          <span aria-hidden="true" className="menu-icon"><span /><span /><span /></span>
+        </button>
+      </div>
+      <div className="sidebar-body" id="workspace-navigation" data-open={menuOpen}>
+        {workspace && <WorkspaceNavigation className="inline mobile-sections" section={section} select={selectSection} />}
+        <nav aria-label="Workspaces">
+          <h2>Workspaces</h2>
+          {session.workspaces.map((item) => <button
+            key={item.id} type="button" className="workspace-choice"
+            aria-current={item.id === workspaceId ? "page" : undefined}
+            disabled={busy} onClick={() => selectWorkspace(item.id)}>
+            <span>{item.name}</span><small>{item.role}</small>
+          </button>)}
+        </nav>
+        <form className="stack workspace-form" onSubmit={addWorkspace}>
+          <label>Workspace name<input name="name" required maxLength={80} /></label>
+          <button type="submit" disabled={busy}>Create workspace</button>
+        </form>
+      </div>
     </aside>
-    <main className="content">
+    <main className="content" ref={mainContent} tabIndex={-1}>
       <header className="account-bar">
         <span>{session.email}</span>
         <button type="button" disabled={busy} onClick={signOut}>Sign out</button>
@@ -271,13 +334,7 @@ export function WorkspaceApp() {
         {error && <p className="error" role="alert">{error}</p>}
         {status && <p className="feedback" role="status">{status}</p>}
         {!workspace && <p>Create a workspace to start managing team access.</p>}
-        {workspace && <nav aria-label="Workspace settings" className="inline">
-          <button type="button" aria-pressed={section === "team"} onClick={() => setSection("team")}>Team</button>
-          <button type="button" aria-pressed={section === "providers"} onClick={() => setSection("providers")}>Providers</button>
-          <button type="button" aria-pressed={section === "workflows"} onClick={() => { setLeadRun(null); setSection("workflows"); }}>Workflows</button>
-          <button type="button" aria-pressed={section === "leads"} onClick={() => setSection("leads")}>Leads</button>
-          <button type="button" aria-pressed={section === "support"} onClick={() => setSection("support")}>Support</button>
-        </nav>}
+        {workspace && <WorkspaceNavigation className="inline desktop-sections" section={section} select={selectSection} />}
         {workspace && section === "providers" && <Providers key={workspace.id} workspace={workspace} csrf={session.csrf_token} />}
         {workspace && section === "support" && <Support key={workspace.id} workspace={workspace} csrf={session.csrf_token} actor={session.id} />}
         {workspace && section === "workflows" && <Workflows key={workspace.id} workspace={workspace} csrf={session.csrf_token} actor={session.id} initialRun={leadRun?.workspaceId === workspace.id ? leadRun.id : ""} />}
