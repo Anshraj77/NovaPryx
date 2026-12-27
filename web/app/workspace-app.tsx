@@ -9,6 +9,7 @@ import { Leads } from "./leads";
 import { Support } from "./support";
 import { Overview } from "./overview";
 import { Assistant } from "./assistant";
+import { CommandPalette, type CommandItem } from "./command-palette";
 
 type MemberList = { workspaceId: string; rows: Member[]; error?: string; more?: boolean };
 type Invitation = { token: string; expires_at: string };
@@ -87,6 +88,7 @@ export function WorkspaceApp() {
   );
   const [leadRun, setLeadRun] = useState<{ workspaceId: string; id: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const menuToggle = useRef<HTMLButtonElement>(null);
   const mainContent = useRef<HTMLElement>(null);
 
@@ -119,6 +121,17 @@ export function WorkspaceApp() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   function toggleTheme() {
     const next = theme === "dark" ? "light" : "dark";
@@ -325,6 +338,28 @@ export function WorkspaceApp() {
 
   const admin = workspace?.role === "Admin";
   const inviteLink = invitation ? `${window.location.origin}/#invite=${invitation.token}` : "";
+  const commandItems: CommandItem[] = [
+    ...workspaceSections.map((item) => ({
+      id: `nav-${item.id}`,
+      label: `Go to ${item.label}`,
+      hint: "Section",
+      action: () => selectSection(item.id),
+    })),
+    {
+      id: "action-theme",
+      label: theme === "dark" ? "Switch to Light theme" : "Switch to Dark theme",
+      hint: "Appearance",
+      action: toggleTheme,
+    },
+    ...(session.workspaces.length > 1
+      ? session.workspaces.map((item) => ({
+          id: `ws-${item.id}`,
+          label: `Switch workspace: ${item.name}`,
+          hint: item.role,
+          action: () => selectWorkspace(item.id),
+        }))
+      : []),
+  ];
 
   return <div className="workspace-shell">
     <aside className="sidebar">
@@ -356,11 +391,15 @@ export function WorkspaceApp() {
     <main className="content" ref={mainContent} tabIndex={-1}>
       <header className="account-bar">
         <span>{session.email}</span>
+        <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Open quick command palette">
+          Quick jump (Ctrl+K)
+        </button>
         <button type="button" onClick={toggleTheme} aria-label="Toggle color theme">
           {theme === "dark" ? "Light theme" : "Dark theme"}
         </button>
         <button type="button" disabled={busy} onClick={signOut}>Sign out</button>
       </header>
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={commandItems} />
       <div className="page-body">
         <div className="page-title workspace-heading">
           <h1>{workspace?.name ?? "Your workspaces"}</h1>
