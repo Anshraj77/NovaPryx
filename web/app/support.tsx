@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, type Workspace } from "./api-client";
 
 const states = {
@@ -35,6 +35,7 @@ export function Support({ workspace, csrf, actor }: { workspace: Workspace; csrf
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const caseHeading = useRef<HTMLHeadingElement>(null);
   const root = `/workspaces/${workspace.id}/support`;
   const manager = workspace.role === "Admin" || workspace.role === "Manager";
   const operator = workspace.role !== "Viewer";
@@ -54,6 +55,13 @@ export function Support({ workspace, csrf, actor }: { workspace: Workspace; csrf
     && (source === "all" || item.source === source)
     && `${item.title} ${item.details}`.toLowerCase().includes(searchTerm));
   const selected = visible.find((item) => item.id === active) ?? visible[0];
+
+  function selectCase(id: string) {
+    setActive(id);
+    if (window.matchMedia("(max-width: 850px)").matches) {
+      requestAnimationFrame(() => caseHeading.current?.focus());
+    }
+  }
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -105,8 +113,20 @@ export function Support({ workspace, csrf, actor }: { workspace: Workspace; csrf
   return <section className="stack" aria-labelledby="support-heading">
     <div className="page-title"><h2 id="support-heading">Support dashboard</h2></div>
     <div className="support-counts">
-      <button type="button" aria-pressed={status === "all"} onClick={() => setStatus("all")}><strong>{cases.length}</strong> Recent cases</button>
-      {Object.entries(states).map(([key, label]) => <button key={key} type="button" aria-pressed={status === key} onClick={() => setStatus(key as CaseStatus)}><strong>{cases.filter((item) => item.status === key).length}</strong> {label}</button>)}
+      <button className="case-metric" type="button" aria-pressed={status === "all"} onClick={() => setStatus("all")}>
+        <span className="case-metric-label">Recent cases</span><strong>{cases.length}</strong>
+        <span className="case-metric-track" aria-hidden="true"><span style={{ inlineSize: cases.length ? "100%" : "0%" }} /></span>
+      </button>
+      {Object.entries(states).map(([key, label]) => {
+        const count = cases.filter((item) => item.status === key).length;
+        return <button key={key} className="case-metric" data-status={key} type="button"
+          aria-pressed={status === key} onClick={() => setStatus(key as CaseStatus)}>
+          <span className="case-metric-label">{label}</span><strong>{count}</strong>
+          <span className="case-metric-track" aria-hidden="true">
+            <span style={{ inlineSize: `${cases.length ? count / cases.length * 100 : 0}%` }} />
+          </span>
+        </button>;
+      })}
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="feedback" role="status">{notice}</p>}
@@ -131,15 +151,20 @@ export function Support({ workspace, csrf, actor }: { workspace: Workspace; csrf
       <label>Case source<select value={source} onChange={(event) => setSource(event.target.value)}><option value="all">All cases</option><option value="live">Live submissions</option><option value="sample">Sample cases</option></select></label>
       {manager && <button type="button" disabled={busy} onClick={loadSamples}>Load 100 sample cases</button>}
     </div>
-    {loading ? <p role="status">Loading cases…</p> : !selected ? <p>No cases match these filters.</p> : <div className="support-browser">
+    {loading ? <p role="status">Loading cases…</p> : !selected ? <div className="panel support-empty">
+      <p>{cases.length ? "No cases match these filters." : "No support cases yet."}</p>
+    </div> : <div className="support-browser">
       <div className="panel support-list" aria-label="Case list">
-        {visible.map((item) => <button key={item.id} type="button" aria-pressed={selected.id === item.id} onClick={() => setActive(item.id)}>
-          {item.title}<small>{states[item.status]} · {item.source === "sample" ? "Sample" : "Live"}</small>
+        {visible.map((item) => <button key={item.id} type="button" aria-pressed={selected.id === item.id} onClick={() => selectCase(item.id)}>
+          {item.title}<small className="case-list-meta" data-status={item.status}>{states[item.status]} · {item.source === "sample" ? "Sample" : "Live"}</small>
         </button>)}
       </div>
       <section className="panel" aria-labelledby="case-detail">
-        <h2 id="case-detail">{selected.title}</h2>
-        <p>{selected.source === "sample" ? "Synthetic sample" : "Live case"} · {states[selected.status]}</p>
+        <h2 id="case-detail" ref={caseHeading} tabIndex={-1}>{selected.title}</h2>
+        <p className="case-detail-meta">
+          <span className="badge" data-status={selected.status}>{states[selected.status]}</span>
+          {selected.source === "sample" ? "Synthetic sample" : "Live case"}
+        </p>
         <p className="published-note">{selected.details}</p>
         {selected.guidance && <><h3>Recommended steps</h3><p>{selected.guidance}</p><small>Source: {selected.method === "playbook" ? "Approved playbook" : `Approved playbook selected by ${selected.method === "openai" ? "OpenAI" : "Ollama"}`}</small></>}
         {selected.review_reason && selected.status !== "resolved" && <p>{selected.review_reason}</p>}

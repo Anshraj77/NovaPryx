@@ -268,7 +268,18 @@ export function WorkspaceApp() {
   }
 
   if (session === undefined || !session || acceptingInvitation) {
-    return <main className="auth-shell">
+    return <main className={`auth-shell${acceptingInvitation ? "" : " auth-shell-with-intro"}`}>
+      {!acceptingInvitation && <div className="auth-intro">
+        <div className="auth-art" aria-hidden="true">
+          <div className="auth-orbit auth-orbit-outer" />
+          <div className="auth-orbit auth-orbit-inner" />
+          <div className="auth-core" />
+        </div>
+        <div className="auth-intro-copy">
+          <p className="auth-intro-title">Leads, workflows, and support in one workspace.</p>
+          <p>Qualify opportunities, review automated actions, and track how issues get resolved.</p>
+        </div>
+      </div>}
       <div className="auth-panel">
         <Brand />
         {session === undefined ? <p role="status">Checking your session…</p> : <>
@@ -286,7 +297,9 @@ export function WorkspaceApp() {
             </button>}
           </form>
         </>}
-        {!acceptingInvitation && <Link className="text-link" href="/demo">Explore the demo</Link>}
+        {!acceptingInvitation && <Link className="text-link auth-demo-link" href="/demo">
+          Explore the demo <span aria-hidden="true">↗</span>
+        </Link>}
       </div>
     </main>;
   }
@@ -327,7 +340,7 @@ export function WorkspaceApp() {
         <button type="button" disabled={busy} onClick={signOut}>Sign out</button>
       </header>
       <div className="page-body">
-        <div className="page-title">
+        <div className="page-title workspace-heading">
           <h1>{workspace?.name ?? "Your workspaces"}</h1>
           {workspace && <span className="badge">{workspace.role}</span>}
         </div>
