@@ -14,6 +14,14 @@ type LeadSettings = { owner_id: string | null; email_enabled: boolean; slack_ena
 const bands = ["Awaiting score", "Cold", "Warm", "Hot"] as const;
 const workflowStatuses = ["queued", "waiting_approval", "completed", "rejected", "needs_review", "delivery_issue", "failed"];
 type LeadPage = { records: Lead[]; total: number; page_size: number };
+type LeadDetail = {
+  lead: Lead;
+  score_breakdown: {
+    fit: number; budget: number; timing: number; specificity: number;
+    total: number | null; band: string; rule: number; quotes: string[]; notes: string;
+  };
+  events: { id: string; event: string; note: string | null; created_at: string }[];
+};
 
 function statusLabel(status: string) {
   return status.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
@@ -97,9 +105,13 @@ export function Leads({ workspace, csrf, members, openRun }: {
   const [notice, setNotice] = useState("");
   const [funnel, setFunnel] = useState<Funnel | null>(null);
   const [view, setView] = useState<"list" | "board">("list");
+  const [selectedLead, setSelectedLead] = useState<LeadDetail | null>(null);
+  const [checkedIds, setCheckedIds] = useState<string[]>([]);
+  const [bulkOwner, setBulkOwner] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const writable = workspace.role !== "Viewer";
+  const canBulk = workspace.role === "Admin" || workspace.role === "Manager";
   const query = `${root}/lead-records?page=${page}${filters ? `&${filters}` : ""}`;
   const data = results?.query === query ? results.data : null;
   const leads = data?.records ?? [];
@@ -184,17 +196,70 @@ export function Leads({ workspace, csrf, members, openRun }: {
     })) form.reset();
   }
 
+  async function inspectLead(leadId: string) {
+    setError("");
+    try {
+      const detail = await api<LeadDetail>(`${path}/${leadId}`);
+      setSelectedLead(detail);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not load lead details.");
+    }
+  }
+
+  async function patchLead(leadId: string, body: { owner_id?: string; consent?: boolean }) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`${path}/${leadId}`, { method: "PATCH", csrf, body });
+      setRefresh((current) => current + 1);
+      await inspectLead(leadId);
+      setNotice("Lead updated.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not update lead.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function bulkAssign() {
+    if (!checkedIds.length || !bulkOwner) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api<{ updated: number }>(`${path}/bulk-assign`, {
+        method: "POST",
+        csrf,
+        body: { lead_ids: checkedIds, owner_id: bulkOwner },
+      });
+      setCheckedIds([]);
+      setRefresh((current) => current + 1);
+      setNotice(`Updated owner for ${res.updated} lead(s).`);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Bulk assignment failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function leadCard(lead: Lead) {
+    const checked = checkedIds.includes(lead.id);
     return <li key={lead.id} className="member">
-      <div><strong>{lead.name} · {lead.company}</strong><p>{lead.email}</p>
+      <div>
+        {canBulk && <label className="inline"><input type="checkbox" checked={checked} onChange={(event) => {
+          setCheckedIds((prev) => event.target.checked ? [...prev, lead.id] : prev.filter((id) => id !== lead.id));
+        }} /> Select</label>}
+        <strong>{lead.name} · {lead.company}</strong><p>{lead.email}</p>
         <p>{statusLabel(lead.status)} · Owner: {members.find((member) => member.id === lead.owner_id)?.email ?? lead.owner_id}</p>
         <p>{lead.score === null ? lead.score_band : `${lead.score}/100 · ${lead.score_band}`} · {lead.consent ? "Email consent recorded" : "Email suppressed"}</p>
         {lead.score !== null && <p>Budget {lead.evidence.budget ? 25 : 0} · Timing {lead.evidence.timing ? 20 : 0} · Fit {lead.evidence.fit ? 40 : 0} · Requirements {lead.evidence.specificity ? 15 : 0}</p>}
         {lead.follow_up_at && <p>Next follow-up {new Date(lead.follow_up_at).toLocaleDateString()}</p>}
       </div>
-      <button type="button" onClick={() => openRun(lead.run_id)}>Open execution</button>
-      {writable && lead.consent && <button type="button" disabled={busy}
-        onClick={() => void write(`${path}/${lead.id}/opt-out`)}>Record opt-out</button>}
+      <div className="inline">
+        <button type="button" onClick={() => void inspectLead(lead.id)}>Details</button>
+        <button type="button" onClick={() => openRun(lead.run_id)}>Open execution</button>
+        {writable && lead.consent && <button type="button" disabled={busy}
+          onClick={() => void write(`${path}/${lead.id}/opt-out`)}>Record opt-out</button>}
+      </div>
     </li>;
   }
 
@@ -262,6 +327,15 @@ export function Leads({ workspace, csrf, members, openRun }: {
         <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")}>List</button>
         <button type="button" aria-pressed={view === "board"} onClick={() => setView("board")}>Score board</button>
       </div>
+      {canBulk && checkedIds.length > 0 && <div className="inline" role="region" aria-label="Bulk lead actions">
+        <span>{checkedIds.length} selected</span>
+        <select aria-label="Bulk assign owner" value={bulkOwner} onChange={(event) => setBulkOwner(event.target.value)}>
+          <option value="">Choose owner…</option>
+          {members.filter((m) => m.role !== "Viewer").map((m) => <option key={m.id} value={m.id}>{m.email}</option>)}
+        </select>
+        <button type="button" disabled={busy || !bulkOwner} onClick={() => void bulkAssign()}>Assign selected</button>
+        <button type="button" onClick={() => setCheckedIds([])}>Clear</button>
+      </div>}
       {loadError && <p className="error" role="alert">{loadError}</p>}
       {!data && !loadError && <div role="status" className="loading-records">Loading leads…<span /><span /></div>}
       {data?.total === 0 && <p>{filters ? "No leads match these filters." : "No leads yet. Leads appear here after intake."}</p>}
@@ -280,6 +354,39 @@ export function Leads({ workspace, csrf, members, openRun }: {
         <button type="button" disabled={page * data.page_size >= data.total} onClick={() => setPage(page + 1)}>Next</button>
       </nav>}
     </section>
+    {selectedLead && <section className="panel" aria-labelledby="lead-detail-heading">
+      <div className="overview-header">
+        <h2 id="lead-detail-heading">{selectedLead.lead.name} · {selectedLead.lead.company}</h2>
+        <button type="button" onClick={() => setSelectedLead(null)}>Close</button>
+      </div>
+      <p>{selectedLead.lead.email} · {selectedLead.score_breakdown.total ?? "Pending"}/100 ({selectedLead.score_breakdown.band}) · Rule v{selectedLead.score_breakdown.rule}</p>
+      <dl className="lead-funnel">
+        <div><dt>Fit</dt><dd>{selectedLead.score_breakdown.fit}/40</dd></div>
+        <div><dt>Budget</dt><dd>{selectedLead.score_breakdown.budget}/25</dd></div>
+        <div><dt>Timing</dt><dd>{selectedLead.score_breakdown.timing}/20</dd></div>
+        <div><dt>Requirements</dt><dd>{selectedLead.score_breakdown.specificity}/15</dd></div>
+      </dl>
+      {selectedLead.score_breakdown.notes && <p><strong>Notes:</strong> {selectedLead.score_breakdown.notes}</p>}
+      {selectedLead.score_breakdown.quotes.length > 0 && <p><strong>Extracted quotes:</strong> {selectedLead.score_breakdown.quotes.join(" · ")}</p>}
+      {writable && <div className="inline">
+        <label>Owner<select value={selectedLead.lead.owner_id} disabled={busy}
+          onChange={(event) => void patchLead(selectedLead.lead.id, { owner_id: event.target.value })}>
+          {members.filter((m) => m.role !== "Viewer").map((m) => <option key={m.id} value={m.id}>{m.email}</option>)}
+        </select></label>
+        <button type="button" disabled={busy}
+          onClick={() => void patchLead(selectedLead.lead.id, { consent: !selectedLead.lead.consent })}>
+          {selectedLead.lead.consent ? "Withdraw consent" : "Record consent"}
+        </button>
+        <button type="button" onClick={() => openRun(selectedLead.lead.run_id)}>Open execution</button>
+      </div>}
+      <h3>Activity timeline</h3>
+      <ol className="member-list">
+        {selectedLead.events.map((ev) => <li key={ev.id} className="member">
+          <div><strong>{statusLabel(ev.event)}</strong>{ev.note && <p>{ev.note}</p>}</div>
+          <time dateTime={ev.created_at}>{new Date(ev.created_at).toLocaleString()}</time>
+        </li>)}
+      </ol>
+    </section>}
     {(workspace.role === "Admin" || workspace.role === "Manager") && <LeadControls workspace={workspace} csrf={csrf} />}
   </>;
 }

@@ -1,8 +1,30 @@
 # NovaPryx
 
-NovaPryx is an AI operations platform designed to make business actions explainable, reviewable and traceable. It supports sign-in, workspace and team access, and streaming provider checks with workspace-scoped traces.
+NovaPryx is an AI-powered lead qualification and workflow automation platform designed to make business actions explainable, reviewable, and traceable.
 
-[Product specification](SPEC.md) · [Architecture and phase plan](docs/PHASE_0.md) · [Threat model](docs/THREAT_MODEL.md) · [Progress](PROGRESS.md)
+Live application: [https://novapryx.vercel.app/](https://novapryx.vercel.app/) · Public scoring walkthrough: [https://novapryx.vercel.app/demo](https://novapryx.vercel.app/demo)
+
+[Product specification](SPEC.md) · [Architecture and phase plan](docs/PHASE_0.md) · [API reference](docs/API.md) · [Threat model](docs/THREAT_MODEL.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Progress](PROGRESS.md)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser["Browser (Next.js on Vercel)"] -->|"/api/v1/* same-origin rewrite"| API["FastAPI API (Render)"]
+  API -->|"RLS-scoped SQLAlchemy"| DB["Neon PostgreSQL + LangGraph Checkpoints"]
+  API -->|"Queue jobs"| Redis["Redis TLS (Celery Broker)"]
+  Worker["Celery Worker & Beat"] -->|"Resume & Outbox"| DB
+  Worker -->|"Optional extraction"| AI["OpenAI / Hosted Ollama Relay"]
+  Worker -->|"Approved & Consented Only"| Delivery["Slack / SMTP"]
+```
+
+## Key Capabilities
+
+- **Workspace Overview & Analytics:** Real-time KPI cards, lead qualification distribution, provider & integration health indicators, pending approval notification center, and recent audit activity.
+- **Lead Qualification Pipeline:** Manual intake, CSV import (up to 100 rows) & formula-safe export, HMAC-signed webhook intake, email deduplication, deterministic 0–100 scoring (`Fit 40 + Budget 25 + Timing 20 + Specificity 15`), explainable score breakdown, bulk assignment, and consent management.
+- **Durable Workflow Engine:** Versioned JSON workflows (`lead-qualification`, `workspace-note`) backed by LangGraph PostgreSQL checkpoints, Celery worker recovery, second-person approval bound to SHA-256 snapshot digests, draft revisions, retry/cancel controls, and idempotent outbox reconciliation.
+- **AI Providers & Assistant:** Encrypted write-only OpenAI credentials (Fernet), local/hosted Ollama integration, SSE streaming with fallback, token/latency/cost tracing, and a prompt-injection-guarded NovaPryx AI Assistant.
+- **Security & Isolation:** Argon2id passwords, `HttpOnly`/`Secure`/`__Host-` session cookies, CSRF validation, auth rate limiting, SSRF origin restrictions, and dual-layer tenant isolation (server-side RBAC + PostgreSQL Row-Level Security).
 
 ## Run locally
 

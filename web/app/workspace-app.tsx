@@ -7,16 +7,20 @@ import { Providers } from "./providers";
 import { Workflows } from "./workflows";
 import { Leads } from "./leads";
 import { Support } from "./support";
+import { Overview } from "./overview";
+import { Assistant } from "./assistant";
 
 type MemberList = { workspaceId: string; rows: Member[]; error?: string; more?: boolean };
 type Invitation = { token: string; expires_at: string };
 
 const workspaceSections = [
-  { id: "team", label: "Team" },
-  { id: "providers", label: "Providers" },
-  { id: "workflows", label: "Workflows" },
+  { id: "overview", label: "Overview" },
   { id: "leads", label: "Leads" },
+  { id: "workflows", label: "Workflows" },
+  { id: "assistant", label: "Assistant" },
+  { id: "providers", label: "Providers" },
   { id: "support", label: "Support" },
+  { id: "team", label: "Team" },
 ] as const;
 type WorkspaceSection = (typeof workspaceSections)[number]["id"];
 
@@ -75,7 +79,12 @@ export function WorkspaceApp() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [section, setSection] = useState<WorkspaceSection>("team");
+  const [section, setSection] = useState<WorkspaceSection>("overview");
+  const [theme, setTheme] = useState<"dark" | "light">(() =>
+    typeof window !== "undefined" && window.localStorage.getItem("novapryx_theme") === "light"
+      ? "light"
+      : "dark"
+  );
   const [leadRun, setLeadRun] = useState<{ workspaceId: string; id: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuToggle = useRef<HTMLButtonElement>(null);
@@ -105,6 +114,16 @@ export function WorkspaceApp() {
     setError("");
     setStatus("");
     closeMenuAfterSelection();
+  }
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    window.localStorage.setItem("novapryx_theme", next);
   }
 
   useEffect(() => {
@@ -337,6 +356,9 @@ export function WorkspaceApp() {
     <main className="content" ref={mainContent} tabIndex={-1}>
       <header className="account-bar">
         <span>{session.email}</span>
+        <button type="button" onClick={toggleTheme} aria-label="Toggle color theme">
+          {theme === "dark" ? "Light theme" : "Dark theme"}
+        </button>
         <button type="button" disabled={busy} onClick={signOut}>Sign out</button>
       </header>
       <div className="page-body">
@@ -348,6 +370,8 @@ export function WorkspaceApp() {
         {status && <p className="feedback" role="status">{status}</p>}
         {!workspace && <p>Create a workspace to start managing team access.</p>}
         {workspace && <WorkspaceNavigation className="inline desktop-sections" section={section} select={selectSection} />}
+        {workspace && section === "overview" && <Overview key={workspace.id} workspace={workspace} openRun={(id) => { setLeadRun({ workspaceId: workspace.id, id }); setSection("workflows"); }} navigate={(next) => setSection(next)} />}
+        {workspace && section === "assistant" && <Assistant key={workspace.id} workspace={workspace} csrf={session.csrf_token} />}
         {workspace && section === "providers" && <Providers key={workspace.id} workspace={workspace} csrf={session.csrf_token} />}
         {workspace && section === "support" && <Support key={workspace.id} workspace={workspace} csrf={session.csrf_token} actor={session.id} />}
         {workspace && section === "workflows" && <Workflows key={workspace.id} workspace={workspace} csrf={session.csrf_token} actor={session.id} initialRun={leadRun?.workspaceId === workspace.id ? leadRun.id : ""} />}

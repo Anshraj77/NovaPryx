@@ -8,6 +8,7 @@ type Approval = { id: string; status: string; digest: string; snapshot: Record<s
 type Audit = { id: string; event: string; note: string | null; created_at: string };
 type Detail = { run: Run; approval: Approval | null; events: Audit[] };
 type Monitor = { totals: Record<string, number>; events: (Audit & { run_id: string })[] };
+type WorkflowDef = { name: string; version: number; definition: { nodes?: Record<string, string> }; run_count: number };
 
 const labels: Record<string, string> = {
   delivery_issue: "Delivery issue", needs_review: "Needs review",
@@ -37,16 +38,24 @@ export function Workflows({ workspace, csrf, actor, initialRun }: {
   const [busy, setBusy] = useState(false);
   const [monitor, setMonitor] = useState<Monitor | null>(null);
   const [monitorError, setMonitorError] = useState("");
+  const [definitions, setDefinitions] = useState<WorkflowDef[]>([]);
+  const [statusFilter, setStatusFilter] = useState("");
   const selected = chosen || runs?.[0]?.id;
   const current = detail?.run.id === selected ? detail : null;
   const approval = current?.approval;
   const canReview = workspace.role === "Admin" || workspace.role === "Manager";
+  const writable = workspace.role !== "Viewer";
 
   useEffect(() => {
     const controller = new AbortController();
-    const refresh = () => api<Monitor>(`${root}/workflow-monitor`, { signal: controller.signal })
-      .then((data) => { setMonitor(data); setMonitorError(""); })
-      .catch((failure) => { if (!controller.signal.aborted) setMonitorError(reason(failure)); });
+    const refresh = () => {
+      api<Monitor>(`${root}/workflow-monitor`, { signal: controller.signal })
+        .then((data) => { setMonitor(data); setMonitorError(""); })
+        .catch((failure) => { if (!controller.signal.aborted) setMonitorError(reason(failure)); });
+      api<WorkflowDef[]>(`${root}/workflows`, { signal: controller.signal })
+        .then(setDefinitions)
+        .catch(() => {});
+    };
     void refresh();
     const timer = window.setInterval(refresh, 5000);
     return () => { controller.abort(); window.clearInterval(timer); };
@@ -55,8 +64,9 @@ export function Workflows({ workspace, csrf, actor, initialRun }: {
   useEffect(() => {
     const controller = new AbortController();
     const signal = controller.signal;
+    const runsUrl = statusFilter ? `${root}/workflow-runs?status=${encodeURIComponent(statusFilter)}` : `${root}/workflow-runs`;
     const refresh = () => {
-      api<Run[]>(`${root}/workflow-runs`, { signal }).then(setRuns).catch((failure) => {
+      api<Run[]>(runsUrl, { signal }).then(setRuns).catch((failure) => {
         if (!signal.aborted) setError(reason(failure));
       });
       if (selected) api<Detail>(`${root}/workflow-runs/${selected}`, { signal }).then(setDetail).catch((failure) => {
@@ -66,7 +76,7 @@ export function Workflows({ workspace, csrf, actor, initialRun }: {
     refresh();
     const timer = window.setInterval(refresh, 3000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [root, selected]);
+  }, [root, selected, statusFilter]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -141,7 +151,33 @@ export function Workflows({ workspace, csrf, actor, initialRun }: {
     }
   }
 
+  async function runAction(action: "retry" | "cancel") {
+    if (!selected) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`${root}/workflow-runs/${selected}/${action}`, { method: "POST", csrf });
+      setDetail(await api<Detail>(`${root}/workflow-runs/${selected}`));
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <>
+    {definitions.length > 0 && <section className="panel">
+      <h2>Workflow definitions</h2>
+      <ul className="member-list">
+        {definitions.map((def) => <li key={`${def.name}-${def.version}`} className="member">
+          <div>
+            <strong>{def.name === "lead-qualification" ? "Lead qualification" : "Workspace note"} (v{def.version})</strong>
+            <p>Nodes: {Object.keys(def.definition.nodes ?? {}).join(" → ")}</p>
+          </div>
+          <span className="badge">{def.run_count} runs</span>
+        </li>)}
+      </ul>
+    </section>}
     <section className="panel">
       <h2>Execution monitoring</h2>
       {monitorError && <p role="alert" className="error">{monitorError}</p>}
@@ -167,6 +203,18 @@ export function Workflows({ workspace, csrf, actor, initialRun }: {
     </section>}
     <section className="panel">
       <h2>Workflow executions</h2>
+      <div className="inline" role="group" aria-label="Filter workflow status">
+        {[
+          { value: "", label: "All" },
+          { value: "waiting_approval", label: "Waiting approval" },
+          { value: "needs_review", label: "Needs review" },
+          { value: "completed", label: "Completed" },
+          { value: "failed", label: "Failed" },
+          { value: "cancelled", label: "Cancelled" },
+        ].map((item) => <button key={item.value || "all"} type="button"
+          aria-pressed={statusFilter === item.value}
+          onClick={() => setStatusFilter(item.value)}>{item.label}</button>)}
+      </div>
       {!runs && !error && <p role="status">Loading executions…</p>}
       {runs?.length === 0 && <p>No workflow runs yet.</p>}
       {Boolean(runs?.length) && <ol className="member-list">{runs?.map((run) => <li key={run.id} className="member">
@@ -176,7 +224,15 @@ export function Workflows({ workspace, csrf, actor, initialRun }: {
       </li>)}</ol>}
     </section>
     {current && <section className="panel">
-      <h2>Execution detail</h2>
+      <div className="overview-header">
+        <h2>Execution detail</h2>
+        {writable && <div className="inline">
+          {(current.run.status === "failed" || current.run.status === "delivery_issue") &&
+            <button type="button" disabled={busy} onClick={() => void runAction("retry")}>Retry run</button>}
+          {(current.run.status === "queued" || current.run.status === "waiting_approval") &&
+            <button type="button" className="quiet" disabled={busy} onClick={() => void runAction("cancel")}>Cancel run</button>}
+        </div>}
+      </div>
       <p>Workflow version {current.run.version} · {labels[current.run.status] ?? current.run.status}</p>
       {approval?.status === "pending" && <div className="stack">
         <h2>Approval request</h2>

@@ -28,11 +28,18 @@ from novapryx.models import (
     Membership,
     Role,
     WorkflowApproval,
+    WorkflowAuditEvent,
     WorkflowOutbox,
     WorkflowRun,
 )
 from novapryx.workflows.lead_actions import classify_score, delivery_authorized
-from novapryx.workflows.routes import APPROVERS, OPERATORS, ApprovalView, authorize_writer
+from novapryx.workflows.routes import (
+    APPROVERS,
+    OPERATORS,
+    ApprovalView,
+    AuditView,
+    authorize_writer,
+)
 from novapryx.workflows.runtime import audit, load_approval, locked_run, ready_job, snapshot_digest
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["leads"])
@@ -144,6 +151,37 @@ class Funnel(BaseModel):
     scored: int
     approved: int
     accepted: int
+
+
+class ScoreBreakdown(BaseModel):
+    fit: int
+    budget: int
+    timing: int
+    specificity: int
+    total: int | None
+    band: str
+    rule: int
+    quotes: list[str]
+    notes: str
+
+
+class LeadDetail(BaseModel):
+    lead: LeadRecord
+    score_breakdown: ScoreBreakdown
+    approval: ApprovalView | None
+    events: list[AuditView]
+
+
+class LeadUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    owner_id: UUID | None = None
+    consent: bool | None = None
+
+
+class BulkAssign(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lead_ids: Annotated[list[UUID], Field(min_length=1, max_length=100)]
+    owner_id: UUID
 
 
 def lead_settings(db: Db, workspace_id: UUID) -> LeadSettings:
@@ -490,6 +528,121 @@ def opt_out(workspace_id: UUID, lead_id: UUID, db: Db, auth: Auth) -> LeadView:
         if run:
             audit(db, run, "lead_opted_out", actor=auth[0].id)
     return LeadView.model_validate(lead)
+
+
+@router.get("/leads/{lead_id}")
+def lead_detail(workspace_id: UUID, lead_id: UUID, db: Db, auth: Auth) -> LeadDetail:
+    role = workspace_scope(db, workspace_id, auth[0].id)
+    lead = db.scalar(select(Lead).where(Lead.workspace_id == workspace_id, Lead.id == lead_id))
+    if lead is None:
+        raise HTTPException(404, "Lead not found.")
+    run = db.get(WorkflowRun, (workspace_id, lead.run_id))
+    status = run.status if run else "unknown"
+    sent_at = db.scalar(
+        select(WorkflowOutbox.finished_at).where(
+            WorkflowOutbox.workspace_id == workspace_id,
+            WorkflowOutbox.run_id == lead.run_id,
+            WorkflowOutbox.action_key == "email",
+            WorkflowOutbox.status == "applied",
+        )
+    )
+    record = LeadRecord(
+        **LeadView.model_validate(lead).model_dump(exclude={"score_band"}),
+        status=status,
+    )
+    if sent_at and lead.consent:
+        record.follow_up_at = sent_at + timedelta(days=3)
+    ev = lead.evidence
+    raw_quotes = ev.get("quotes")
+    quotes = [str(item) for item in raw_quotes] if isinstance(raw_quotes, list) else []
+    raw_rule = ev.get("rule")
+    rule = raw_rule if isinstance(raw_rule, int) else 1
+    breakdown = ScoreBreakdown(
+        fit=40 if ev.get("fit") is True else 0,
+        budget=25 if ev.get("budget") is True else 0,
+        timing=20 if ev.get("timing") is True else 0,
+        specificity=15 if ev.get("specificity") is True else 0,
+        total=lead.score,
+        band=classify_score(lead.score),
+        rule=rule,
+        quotes=quotes,
+        notes=str(ev.get("notes", "")),
+    )
+    approval = (
+        load_approval(db, workspace_id, lead.run_id)
+        if run and (role in APPROVERS or auth[0].id == run.created_by)
+        else None
+    )
+    events = db.scalars(
+        select(WorkflowAuditEvent)
+        .where(
+            WorkflowAuditEvent.workspace_id == workspace_id,
+            WorkflowAuditEvent.run_id == lead.run_id,
+        )
+        .order_by(WorkflowAuditEvent.created_at, WorkflowAuditEvent.id)
+    )
+    return LeadDetail(
+        lead=record,
+        score_breakdown=breakdown,
+        approval=ApprovalView.model_validate(approval) if approval else None,
+        events=[AuditView.model_validate(item) for item in events],
+    )
+
+
+@router.patch("/leads/{lead_id}")
+def update_lead(
+    workspace_id: UUID, lead_id: UUID, payload: LeadUpdate, db: Db, auth: Auth
+) -> LeadView:
+    actor = auth[0].id
+    authorize_writer(db, workspace_id, actor, OPERATORS)
+    lead = db.scalar(
+        select(Lead).where(Lead.workspace_id == workspace_id, Lead.id == lead_id).with_for_update()
+    )
+    if lead is None:
+        raise HTTPException(404, "Lead not found.")
+    run = db.get(WorkflowRun, (workspace_id, lead.run_id))
+    if payload.owner_id is not None and payload.owner_id != lead.owner_id:
+        member = db.get(Membership, (workspace_id, payload.owner_id))
+        if member is None or member.role not in OPERATORS:
+            raise HTTPException(422, "Choose an eligible workspace member.")
+        lead.owner_id = payload.owner_id
+        if run:
+            audit(db, run, "lead_owner_updated", actor=actor)
+    if payload.consent is not None and payload.consent != lead.consent:
+        lead.consent = payload.consent
+        if run:
+            audit(
+                db,
+                run,
+                "lead_consent_granted" if payload.consent else "lead_opted_out",
+                actor=actor,
+            )
+    return LeadView.model_validate(lead)
+
+
+@router.post("/leads/bulk-assign")
+def bulk_assign_leads(
+    workspace_id: UUID, payload: BulkAssign, db: Db, auth: Auth
+) -> dict[str, int]:
+    actor = auth[0].id
+    authorize_writer(db, workspace_id, actor, APPROVERS)
+    member = db.get(Membership, (workspace_id, payload.owner_id))
+    if member is None or member.role not in OPERATORS:
+        raise HTTPException(422, "Choose an eligible workspace member.")
+    leads_to_update = list(
+        db.scalars(
+            select(Lead)
+            .where(Lead.workspace_id == workspace_id, Lead.id.in_(payload.lead_ids))
+            .with_for_update()
+        )
+    )
+    for item in leads_to_update:
+        if item.owner_id != payload.owner_id:
+            item.owner_id = payload.owner_id
+            run = db.get(WorkflowRun, (workspace_id, item.run_id))
+            if run:
+                audit(db, run, "lead_owner_updated", actor=actor, note="Bulk assignment")
+    return {"updated": len(leads_to_update)}
 
 
 @router.post("/lead-deliveries/{run_id}/{kind}/reconcile", status_code=204)

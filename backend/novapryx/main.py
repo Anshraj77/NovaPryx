@@ -1,8 +1,11 @@
+import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
-from uuid import UUID
+from time import perf_counter
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -25,6 +28,7 @@ from novapryx.access import (
     settings_for,
     workspace_scope,
 )
+from novapryx.assistant import router as assistant_router
 from novapryx.db import (
     Settings,
     api_engine,
@@ -49,6 +53,7 @@ from novapryx.identity import (
     workspace_access,
 )
 from novapryx.models import Invitation, Membership, User
+from novapryx.overview import router as overview_router
 from novapryx.providers.routes import router as provider_router
 from novapryx.schemas import (
     AcceptInvitation,
@@ -98,12 +103,30 @@ def build_app(engine: Engine | None = None, settings: Settings | None = None) ->
         allow_headers=["Content-Type", "X-CSRF-Token"],
     )
 
+    logger = logging.getLogger("novapryx.http")
+
     @app.middleware("http")
     async def response_headers(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        request_id = request.headers.get("X-Request-ID") or str(uuid4())
+        started = perf_counter()
         response = await call_next(request)
+        duration_ms = round((perf_counter() - started) * 1000, 2)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Request-ID"] = request_id
+        logger.info(
+            json.dumps(
+                {
+                    "event": "http_request",
+                    "request_id": request_id,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": response.status_code,
+                    "duration_ms": duration_ms,
+                }
+            )
+        )
         return response
 
     @app.exception_handler(RequestValidationError)
@@ -122,7 +145,7 @@ def build_app(engine: Engine | None = None, settings: Settings | None = None) ->
                 db.execute(select(User.id).limit(0))
         except SQLAlchemyError:
             raise HTTPException(503, "Database unavailable.") from None
-        return {"status": "ready"}
+        return {"status": "ready", "database": "ok"}
 
     @app.get("/api/v1/auth/csrf")
     def pre_login_csrf(request: Request, response: Response) -> dict[str, str]:
@@ -280,6 +303,8 @@ def build_app(engine: Engine | None = None, settings: Settings | None = None) ->
         guard_last_admin(db, member, None)
         db.delete(member)
 
+    app.include_router(overview_router)
+    app.include_router(assistant_router)
     app.include_router(provider_router)
     app.include_router(workflow_router)
     app.include_router(lead_router)

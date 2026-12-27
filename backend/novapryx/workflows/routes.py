@@ -4,11 +4,19 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from novapryx.access import Auth, Db, workspace_scope
 from novapryx.identity import lock_workspace
-from novapryx.models import Membership, Role, WorkflowApproval, WorkflowAuditEvent, WorkflowRun
+from novapryx.models import (
+    Membership,
+    Role,
+    WorkflowApproval,
+    WorkflowAuditEvent,
+    WorkflowJob,
+    WorkflowRun,
+    WorkflowVersion,
+)
 from novapryx.workflows.runtime import audit, load_approval, locked_run, ready_job, snapshot_digest
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["workflows"])
@@ -75,6 +83,38 @@ class WorkflowMonitor(BaseModel):
     events: list[MonitorEvent]
 
 
+class WorkflowDefinitionView(BaseModel):
+    name: str
+    version: int
+    definition: dict[str, object]
+    run_count: int
+
+
+@router.get("/workflows")
+def workflow_definitions(workspace_id: UUID, db: Db, auth: Auth) -> list[WorkflowDefinitionView]:
+    workspace_scope(db, workspace_id, auth[0].id)
+    counts = {
+        (wf, ver): count
+        for wf, ver, count in db.execute(
+            select(WorkflowRun.workflow, WorkflowRun.version, func.count())
+            .where(WorkflowRun.workspace_id == workspace_id)
+            .group_by(WorkflowRun.workflow, WorkflowRun.version)
+        )
+    }
+    versions = db.scalars(
+        select(WorkflowVersion).order_by(WorkflowVersion.name, WorkflowVersion.version.desc())
+    )
+    return [
+        WorkflowDefinitionView(
+            name=item.name,
+            version=item.version,
+            definition=item.definition,
+            run_count=counts.get((item.name, item.version), 0),
+        )
+        for item in versions
+    ]
+
+
 @router.get("/workflow-monitor")
 def workflow_monitor(workspace_id: UUID, db: Db, auth: Auth) -> WorkflowMonitor:
     workspace_scope(db, workspace_id, auth[0].id)
@@ -135,15 +175,15 @@ def submit_note(workspace_id: UUID, payload: StartNote, db: Db, auth: Auth) -> R
 
 
 @router.get("/workflow-runs")
-def runs(workspace_id: UUID, db: Db, auth: Auth) -> list[RunView]:
+def runs(workspace_id: UUID, db: Db, auth: Auth, status: str | None = None) -> list[RunView]:
     workspace_scope(db, workspace_id, auth[0].id)
+    query = select(WorkflowRun).where(WorkflowRun.workspace_id == workspace_id)
+    if status:
+        query = query.where(WorkflowRun.status == status)
     return [
         RunView.model_validate(run)
         for run in db.scalars(
-            select(WorkflowRun)
-            .where(WorkflowRun.workspace_id == workspace_id)
-            .order_by(WorkflowRun.created_at.desc(), WorkflowRun.id.desc())
-            .limit(50)
+            query.order_by(WorkflowRun.created_at.desc(), WorkflowRun.id.desc()).limit(50)
         )
     ]
 
@@ -201,3 +241,44 @@ def decide(
     ready_job(db, workspace_id, run.id)
     audit(db, run, "approval_" + payload.decision, actor=actor)
     return ApprovalView.model_validate(approval)
+
+
+@router.post("/workflow-runs/{run_id}/retry")
+def retry_run(workspace_id: UUID, run_id: UUID, db: Db, auth: Auth) -> RunView:
+    actor = auth[0].id
+    authorize_writer(db, workspace_id, actor, OPERATORS)
+    run = locked_run(db, workspace_id, run_id)
+    if run is None:
+        raise HTTPException(404, "Workflow run not found.")
+    if run.status not in {"failed", "delivery_issue"}:
+        raise HTTPException(409, "Only failed or delivery-issue runs can be retried.")
+    run.status = "queued"
+    run.finished_at = None
+    ready_job(db, workspace_id, run.id)
+    audit(db, run, "run_retried", actor=actor)
+    return RunView.model_validate(run)
+
+
+@router.post("/workflow-runs/{run_id}/cancel")
+def cancel_run(workspace_id: UUID, run_id: UUID, db: Db, auth: Auth) -> RunView:
+    actor = auth[0].id
+    authorize_writer(db, workspace_id, actor, OPERATORS)
+    run = locked_run(db, workspace_id, run_id)
+    if run is None:
+        raise HTTPException(404, "Workflow run not found.")
+    if run.status not in {"queued", "waiting_approval"}:
+        raise HTTPException(409, "Only queued or awaiting-approval runs can be cancelled.")
+    run.status = "cancelled"
+    run.finished_at = datetime.now(UTC)
+    approval = load_approval(db, workspace_id, run.id)
+    if approval and approval.status == "pending":
+        approval.status = "cancelled"
+        approval.decided_by = actor
+        approval.decided_at = datetime.now(UTC)
+    db.execute(
+        delete(WorkflowJob).where(
+            WorkflowJob.workspace_id == workspace_id, WorkflowJob.run_id == run.id
+        )
+    )
+    audit(db, run, "run_cancelled", actor=actor)
+    return RunView.model_validate(run)
