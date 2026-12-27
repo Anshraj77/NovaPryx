@@ -9,7 +9,7 @@ from novapryx.main import build_app
 from novapryx.models import Role
 from novapryx.providers.contracts import Usage
 from novapryx.providers.service import Connection
-from novapryx.support import Selection
+from novapryx.support import Playbook, Selection
 
 
 def test_workspace_support_cases(engine: Engine) -> None:
@@ -59,9 +59,10 @@ def test_workspace_support_cases(engine: Engine) -> None:
 
 
 def test_ai_guidance_requires_grounded_playbook(engine: Engine, monkeypatch: MonkeyPatch) -> None:
-    async def classify(config: Connection, model: str, description: str) -> tuple[Selection, Usage]:
-        evidence = "first row of the file" if "first row" in description else "made-up evidence"
-        return Selection(playbook="csv", evidence=evidence), Usage(output_tokens=24)
+    async def classify(
+        config: Connection, model: str, description: str, playbook: Playbook
+    ) -> tuple[Selection, Usage]:
+        return Selection(related=playbook == "csv"), Usage(output_tokens=12)
 
     monkeypatch.setattr("novapryx.support.classify", classify)
     with TestClient(

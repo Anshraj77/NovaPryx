@@ -33,7 +33,7 @@ The [deployment guide](docs/DEPLOYMENT.md) covers Vercel, Render, FastAPI and Ce
 
 The **Support** dashboard tracks live cases separately from sample data. Managers or Admins can load 100 synthetic cases once per workspace. Use the status tiles, source selector and search box to explore them. The assistant returns approved guidance for familiar requests. A teammate records the outcome, and a different Manager or Admin reviews sensitive or uncertain live cases.
 
-To try model-assisted classification locally, run `ollama pull smollm2:135m-instruct-q4_0` and enable Ollama under **Providers**. When submitting a case as an Admin, choose Ollama and the model name. OpenAI is also supported when configured. Case classification limits the model reply to 64 tokens and only accepts matching evidence from the case. The hosted dashboard uses playbooks when a model provider is unavailable.
+To try model-assisted classification locally, run `ollama pull smollm2:135m-instruct-q4_0` and enable Ollama under **Providers**. When submitting a case as an Admin, choose Ollama and the model name. OpenAI is also supported when configured. Case classification limits the model reply to 32 tokens and requires matching evidence in the case. The hosted dashboard uses playbooks when a model provider is unavailable.
 
 ## Configure model providers
 
